@@ -656,6 +656,55 @@ fun FindingsFeedScreen(
                 contentPadding = PaddingValues(top = 6.dp, bottom = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(if (compactMode) 10.dp else 14.dp)
             ) {
+                item(key = "queue_header_banner") {
+                    if (effectiveTab == FindingsFeedTab.QUEUED) {
+                        val isPausedBilling = ua.magerko.olxradar.ai.AiQueueManager.isPausedForBillingOrAuth
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = CyberneticTertiary.copy(alpha = 0.12f),
+                            border = BorderStroke(1.dp, CyberneticTertiary.copy(alpha = 0.4f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                    Text(
+                                        text = if (isPausedBilling) "Очередь на паузе (402 / ошибка ключа)" else "Отложены в очередь ИИ",
+                                        color = CyberneticTertiary,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = if (isPausedBilling) {
+                                            "Пополните баланс или смените провайдера/ключ и нажмите «Повторить»."
+                                        } else {
+                                            "Лоты ждут проверки нейросети и не попадают в «Подходящие» до её ответа."
+                                        },
+                                        color = CyberneticOnSurfaceVariant,
+                                        fontSize = 11.sp,
+                                        lineHeight = 14.sp
+                                    )
+                                }
+                                FilledTonalButton(
+                                    onClick = {
+                                        ua.magerko.olxradar.ai.AiQueueManager.resumeFromConfigChange()
+                                        Toast.makeText(context, "Повторный запуск очереди ИИ...", Toast.LENGTH_SHORT).show()
+                                    },
+                                    shape = RoundedCornerShape(10.dp),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                                ) {
+                                    Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(14.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Повторить", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                    }
+                }
+
                 items(
                     items = currentList,
                     key = { it.id },
@@ -1235,7 +1284,34 @@ fun FindingCard(
                     }
                 }
 
-                if (!finding.aiProduct.isNullOrBlank()) {
+                if (finding.aiStatus == "queued") {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = CyberneticTertiary.copy(alpha = 0.14f),
+                        border = BorderStroke(1.dp, CyberneticTertiary.copy(alpha = 0.35f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Schedule,
+                                contentDescription = null,
+                                tint = CyberneticTertiary,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = finding.aiRejectReason?.takeIf { it.isNotBlank() } ?: "В очереди на проверку ИИ",
+                                color = CyberneticTertiary,
+                                fontSize = 11.sp,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                } else if (!finding.aiProduct.isNullOrBlank()) {
                     Surface(
                         shape = RoundedCornerShape(10.dp),
                         color = CyberneticSurfaceContainerLow,

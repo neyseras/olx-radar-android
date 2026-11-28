@@ -207,9 +207,17 @@ object OlxParser {
             // SafeDeal / OLX Доставка и продавец
             val safedeal = obj.optJSONObject("safedeal")
             val deliveryObj = obj.optJSONObject("delivery")
-            val isDelivery = (safedeal != null && (safedeal.optBoolean("action", false) || safedeal.optBoolean("available", false))) ||
-                    (deliveryObj != null && deliveryObj.optBoolean("status", false)) ||
-                    obj.optString("delivery", "").isNotBlank()
+            val deliveryRock = deliveryObj?.optJSONObject("rock")
+            val deliveryStr = (obj.opt("delivery") as? String)?.trim()
+            val isDelivery = (safedeal != null && (
+                safedeal.optBoolean("action", false) ||
+                safedeal.optBoolean("available", false) ||
+                safedeal.optBoolean("allowed", false)
+            )) || (deliveryObj != null && (
+                deliveryObj.optBoolean("status", false) ||
+                deliveryRock?.optBoolean("active", false) == true ||
+                deliveryRock?.optBoolean("available", false) == true
+            )) || (!deliveryStr.isNullOrBlank() && !deliveryStr.equals("null", ignoreCase = true) && !deliveryStr.equals("false", ignoreCase = true))
             val userObj = obj.optJSONObject("user")
             val sellerName = userObj?.optString("name", "")?.trim()?.takeIf { it.isNotBlank() }
 

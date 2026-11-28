@@ -29,8 +29,15 @@ class AiFilterEngine(
         const val AI_MAX_PROCESSING_TIMEOUT_MS = 30_000L // 30 секунд лимит на синхронный анализ (Failover & Circuit Breaker)
     }
 
+    private fun isAiConfigured(): Boolean {
+        if (!aiPreferences.isAiEnabled) return false
+        return aiPreferences.apiKey.isNotBlank() ||
+            groqClient.isPrimaryLocalUrl() ||
+            aiPreferences.isBackupConfigured()
+    }
+
     suspend fun evaluateListing(listing: Listing, watch: Watch): AiEvaluation {
-        if (!aiPreferences.isAiEnabled || aiPreferences.apiKey.isBlank()) {
+        if (!isAiConfigured()) {
             return AiEvaluation(
                 status = AiStatus.SKIPPED,
                 shouldNotify = true,
@@ -55,125 +62,57 @@ class AiFilterEngine(
             null
         }
 
-        val analysisResult: AiAnalysisResult
-        if (cached != null) {
-            val parsed = AiAnalysisResult.fromJson(cached.resultJson)
-            // Если в кэше записан отказ (!isMatch), но сейчас лот проверяет ДРУГОЙ радар с ДРУГИМ запросом —
-            // старый отказ неприменим (возможно, для нового радара товар подходит идеально).
-            val cachedQuery = parsed?.query
-            val queryMismatchForRejected = parsed != null && !parsed.isMatch && cachedQuery != null &&
-                    !cachedQuery.equals(watch.query.trim(), ignoreCase = true)
+        val parsedCached = cached?.let { AiAnalysisResult.fromJson(it.resultJson) }
+        val cachedQuery = parsedCached?.query
+        val queryMismatchForRejected = parsedCached != null && !parsedCached.isMatch && cachedQuery != null &&
+                !cachedQuery.equals(watch.query.trim(), ignoreCase = true)
 
-            if (parsed != null && !queryMismatchForRejected) {
-                analysisResult = parsed
-                val statusLabel = when {
-                    analysisResult.condition == "broken" || analysisResult.visibleDefects.isNotEmpty() -> AiStatus.NEEDS_REVIEW
-                    !analysisResult.isMatch && analysisResult.confidence >= 75 -> AiStatus.REJECTED
-                    else -> AiStatus.MATCH
-                }
-                val reasonText = analysisResult.reasons.firstOrNull() ?: analysisResult.rejectReason ?: (if (analysisResult.isMatch) "Подходит под условия поиска" else "Не подходит")
-                AiRuntime.recordCached(
-                    listingId = listing.id,
-                    title = listing.title,
-                    url = listing.url,
-                    photoUrl = listing.photoUrl ?: listing.photoUrls.firstOrNull(),
-                    price = listing.price,
-                    currency = listing.currency ?: "грн",
-                    radarTitle = watch.title,
-                    status = statusLabel,
-                    confidence = analysisResult.confidence,
-                    reasons = reasonText
-                )
-            } else {
-                val fresh = kotlinx.coroutines.withTimeoutOrNull(AI_MAX_PROCESSING_TIMEOUT_MS) {
-                    runAnalysis(listing, watch)
-                }
-                if (fresh == null) {
-                    AppLog.w(TAG, "ИИ-анализ '${listing.title}' занял > 30 секунд -> отправка в очередь ИИ-потока")
-                    AiRuntime.markQueued(
-                        listingId = listing.id,
-                        title = listing.title,
-                        url = listing.url,
-                        photoUrl = listing.photoUrl ?: listing.photoUrls.firstOrNull(),
-                        price = listing.price,
-                        currency = listing.currency ?: "грн",
-                        radarTitle = watch.title,
-                        photosTotal = (listing.photoUrls.takeIf { it.isNotEmpty() } ?: listOfNotNull(listing.photoUrl)).size
-                    )
-                    AiThoughtLogger.log(
-                        AiThoughtLog(
-                            listingId = listing.id,
-                            title = listing.title,
-                            price = if (listing.price != null) "${listing.price} ${listing.currency ?: "грн"}" else "Договорная",
-                            radarTitle = watch.title,
-                            status = AiStatus.QUEUED,
-                            confidence = null,
-                            reasons = "Анализ превысил 30 секунд (лимит API или много фото). Лот отправлен в очередь ИИ-потока.",
-                            rawJson = "",
-                            error = "Таймаут 30 сек -> Очередь ИИ"
-                        )
-                    )
-                    AiQueueManager.enqueue(listing, watch)
-                    return AiEvaluation(
-                        status = AiStatus.QUEUED,
-                        shouldNotify = false,
-                        shouldSaveFinding = true,
-                        result = null
-                    )
-                }
-                if (fresh.isFailure) {
-                    val errEval = handleAiError(fresh.exceptionOrNull(), listing, watch)
-                    AiRuntime.finishError(fresh.exceptionOrNull()?.message ?: "AI failed")
-                    return errEval
-                }
-                analysisResult = fresh.getOrThrow().copy(query = watch.query.trim())
-                try {
-                    aiCacheDao?.insert(AiCacheEntry(listing.id, analysisResult.toJsonString()))
-                } catch (e: Exception) {
-                    Log.w(TAG, "Cache insert error: ${e.message}")
-                }
+        val analysisResult: AiAnalysisResult
+        if (parsedCached != null && !queryMismatchForRejected) {
+            analysisResult = parsedCached
+            val statusLabel = when {
+                analysisResult.condition == "broken" || analysisResult.visibleDefects.isNotEmpty() -> AiStatus.NEEDS_REVIEW
+                !analysisResult.isMatch && analysisResult.confidence >= 75 -> AiStatus.REJECTED
+                else -> AiStatus.MATCH
             }
+            val reasonText = analysisResult.reasons.firstOrNull()
+                ?: analysisResult.rejectReason
+                ?: (if (analysisResult.isMatch) "Подходит под условия поиска" else "Не подходит")
+            AiRuntime.recordCached(
+                listingId = listing.id,
+                title = listing.title,
+                url = listing.url,
+                photoUrl = listing.photoUrl ?: listing.photoUrls.firstOrNull(),
+                price = listing.price,
+                currency = listing.currency ?: "грн",
+                radarTitle = watch.title,
+                status = statusLabel,
+                confidence = analysisResult.confidence,
+                reasons = reasonText
+            )
         } else {
             val fresh = kotlinx.coroutines.withTimeoutOrNull(AI_MAX_PROCESSING_TIMEOUT_MS) {
                 runAnalysis(listing, watch)
             }
             if (fresh == null) {
                 AppLog.w(TAG, "ИИ-анализ '${listing.title}' занял > 30 секунд -> отправка в очередь ИИ-потока")
-                AiRuntime.markQueued(
-                    listingId = listing.id,
-                    title = listing.title,
-                    url = listing.url,
-                    photoUrl = listing.photoUrl ?: listing.photoUrls.firstOrNull(),
-                    price = listing.price,
-                    currency = listing.currency ?: "грн",
-                    radarTitle = watch.title,
-                    photosTotal = (listing.photoUrls.takeIf { it.isNotEmpty() } ?: listOfNotNull(listing.photoUrl)).size
-                )
-                AiThoughtLogger.log(
-                    AiThoughtLog(
-                        listingId = listing.id,
-                        title = listing.title,
-                        price = if (listing.price != null) "${listing.price} ${listing.currency ?: "грн"}" else "Договорная",
-                        radarTitle = watch.title,
-                        status = AiStatus.QUEUED,
-                        confidence = null,
-                        reasons = "Анализ превысил 30 секунд (лимит API или много фото). Лот отправлен в очередь ИИ-потока.",
-                        rawJson = "",
-                        error = "Таймаут 30 сек -> Очередь ИИ"
-                    )
-                )
-                AiQueueManager.enqueue(listing, watch)
-                return AiEvaluation(
-                    status = AiStatus.QUEUED,
-                    shouldNotify = false,
-                    shouldSaveFinding = true,
-                    result = null
+                return enqueueForRetry(
+                    listing = listing,
+                    watch = watch,
+                    reasonText = "Анализ превысил 30 секунд (лимит API или много фото). Лот отправлен в очередь ИИ-потока.",
+                    errorText = "Таймаут 30 сек -> Очередь ИИ"
                 )
             }
             if (fresh.isFailure) {
-                val errEval = handleAiError(fresh.exceptionOrNull(), listing, watch)
-                AiRuntime.finishError(fresh.exceptionOrNull()?.message ?: "AI failed")
-                return errEval
+                val ex = fresh.exceptionOrNull()
+                val rawErr = ex?.message ?: "Ошибка запроса к ИИ"
+                AppLog.w(TAG, "Ошибка ИИ для '${listing.title}': $rawErr -> отправка в очередь")
+                return enqueueForRetry(
+                    listing = listing,
+                    watch = watch,
+                    reasonText = "Ошибка ИИ ($rawErr). Лот перенесён в очередь для повторной проверки.",
+                    errorText = rawErr
+                )
             }
             analysisResult = fresh.getOrThrow().copy(query = watch.query.trim())
             try {
@@ -206,11 +145,52 @@ class AiFilterEngine(
         return eval
     }
 
+    private fun enqueueForRetry(
+        listing: Listing,
+        watch: Watch,
+        reasonText: String,
+        errorText: String
+    ): AiEvaluation {
+        AiRuntime.markQueued(
+            listingId = listing.id,
+            title = listing.title,
+            url = listing.url,
+            photoUrl = listing.photoUrl ?: listing.photoUrls.firstOrNull(),
+            price = listing.price,
+            currency = listing.currency ?: "грн",
+            radarTitle = watch.title,
+            photosTotal = (listing.photoUrls.takeIf { it.isNotEmpty() } ?: listOfNotNull(listing.photoUrl)).size,
+            reasons = reasonText
+        )
+        AiThoughtLogger.log(
+            AiThoughtLog(
+                listingId = listing.id,
+                title = listing.title,
+                price = if (listing.price != null) "${listing.price} ${listing.currency ?: "грн"}" else "Договорная",
+                radarTitle = watch.title,
+                status = AiStatus.QUEUED,
+                confidence = null,
+                reasons = reasonText,
+                rawJson = "",
+                error = errorText
+            )
+        )
+        AiQueueManager.enqueue(listing, watch)
+        return AiEvaluation(
+            status = AiStatus.QUEUED,
+            shouldNotify = false,
+            shouldSaveFinding = true,
+            result = null,
+            errorMessage = errorText
+        )
+    }
+
     /**
-     * Прямой анализ лота из очереди ИИ-потока без 2-минутного таймаута отсечения.
+     * Прямой анализ лота из очереди ИИ-потока без 30-секундного таймаута отсечения.
+     * При ошибке API (402, 429, сеть и т.д.) НЕ переводит находку в «Подходящие», а оставляет в очереди.
      */
     suspend fun evaluateListingDirect(listing: Listing, watch: Watch): AiEvaluation {
-        if (!aiPreferences.isAiEnabled || aiPreferences.apiKey.isBlank()) {
+        if (!isAiConfigured()) {
             return AiEvaluation(
                 status = AiStatus.SKIPPED,
                 shouldNotify = true,
@@ -221,9 +201,28 @@ class AiFilterEngine(
 
         val fresh = runAnalysis(listing, watch)
         if (fresh.isFailure) {
-            val errEval = handleAiError(fresh.exceptionOrNull(), listing, watch)
-            AiRuntime.finishError(fresh.exceptionOrNull()?.message ?: "AI direct failed")
-            return errEval
+            val errorMsg = fresh.exceptionOrNull()?.message ?: "AI direct failed"
+            AppLog.w(TAG, "Очередь ИИ: ошибка при анализе '${listing.title}': $errorMsg (остаётся в очереди)")
+            AiThoughtLogger.log(
+                AiThoughtLog(
+                    listingId = listing.id,
+                    title = listing.title,
+                    price = if (listing.price != null) "${listing.price} ${listing.currency ?: "грн"}" else "Договорная",
+                    radarTitle = watch.title,
+                    status = AiStatus.QUEUED,
+                    confidence = null,
+                    reasons = "Повтор из очереди не удался ($errorMsg). Лот остаётся в очереди.",
+                    rawJson = "",
+                    error = errorMsg
+                )
+            )
+            return AiEvaluation(
+                status = AiStatus.QUEUED,
+                shouldNotify = false,
+                shouldSaveFinding = true,
+                result = null,
+                errorMessage = errorMsg
+            )
         }
         val analysisResult = fresh.getOrThrow().copy(query = watch.query.trim())
         try {
@@ -379,16 +378,16 @@ class AiFilterEngine(
         val threshold = aiPreferences.confidenceThreshold
         val isManual = aiPreferences.isManualReviewMode
         val isStrict = aiPreferences.isStrictMode
+        val checkSuspicious = aiPreferences.isCheckSuspicious
         val notifyRejected = aiPreferences.isNotifyRejected
         // Отклонённые находки сохраняются в режиме ручной проверки (когда strict mode выключен),
-        // чтобы они корректно отображались во вкладке «Отфильтрованные» (rejectedFindingsFlow).
+        // чтобы они корректно отображались во вкладке «Архив» (rejectedFindingsFlow).
         val shouldSaveRejected = !isStrict && isManual
 
         // 1. Completeness filter: Box only or parts only -> REJECTED
-        // Отклоняем ТОЛЬКО если продаётся исключительно коробка или запчасти БЕЗ самого товара (!ai.isMatch).
-        // Если же основной товар присутствует (isMatch == true), лот НЕ бракуется!
+        val isDefinitelyBoxOrParts = ai.completeness in listOf("box_only", "parts_only")
         val isBoxOrParts = ai.completeness in listOf("box_only", "parts_only", "parts", "box")
-        if (isBoxOrParts && !ai.isMatch) {
+        if ((isDefinitelyBoxOrParts && checkSuspicious) || (isBoxOrParts && !ai.isMatch)) {
             return AiEvaluation(
                 status = AiStatus.REJECTED,
                 shouldNotify = notifyRejected,
@@ -397,8 +396,8 @@ class AiFilterEngine(
             )
         }
 
-        // 2. Photo does not match title with high confidence -> REJECTED
-        if (!ai.photoMatchesTitle && confidence >= 75) {
+        // 2. Photo does not match title -> REJECTED (при высоком confidence >= 75 или при включённом Строгом режиме)
+        if (!ai.photoMatchesTitle && (confidence >= 75 || isStrict)) {
             return AiEvaluation(
                 status = AiStatus.REJECTED,
                 shouldNotify = notifyRejected,
@@ -418,25 +417,42 @@ class AiFilterEngine(
         }
 
         // 4. Defective product (condition == "broken" or visible defects present)
-        // Should not be auto-rejected (user might want for repair/cheap price), mark NEEDS_REVIEW
         val isDefective = ai.condition == "broken" || ai.visibleDefects.isNotEmpty()
-        if (isDefective) {
-            return AiEvaluation(
-                status = AiStatus.NEEDS_REVIEW,
-                shouldNotify = true,
-                shouldSaveFinding = true,
-                result = ai
-            )
+        if (isDefective && checkSuspicious) {
+            return if (isStrict) {
+                AiEvaluation(
+                    status = AiStatus.REJECTED,
+                    shouldNotify = notifyRejected,
+                    shouldSaveFinding = shouldSaveRejected,
+                    result = ai
+                )
+            } else {
+                AiEvaluation(
+                    status = AiStatus.NEEDS_REVIEW,
+                    shouldNotify = true,
+                    shouldSaveFinding = true,
+                    result = ai
+                )
+            }
         }
 
         // 5. Explicit suspicious flag
-        if (ai.isSuspicious && aiPreferences.isCheckSuspicious) {
-            return AiEvaluation(
-                status = AiStatus.NEEDS_REVIEW,
-                shouldNotify = true,
-                shouldSaveFinding = true,
-                result = ai
-            )
+        if (ai.isSuspicious && checkSuspicious) {
+            return if (isStrict) {
+                AiEvaluation(
+                    status = AiStatus.REJECTED,
+                    shouldNotify = notifyRejected,
+                    shouldSaveFinding = shouldSaveRejected,
+                    result = ai
+                )
+            } else {
+                AiEvaluation(
+                    status = AiStatus.NEEDS_REVIEW,
+                    shouldNotify = true,
+                    shouldSaveFinding = true,
+                    result = ai
+                )
+            }
         }
 
         // 6. AI reports is_match == true
@@ -451,13 +467,22 @@ class AiFilterEngine(
                     )
                 }
                 confidence >= 50 -> {
-                    // 50-74: requires review
-                    AiEvaluation(
-                        status = AiStatus.NEEDS_REVIEW,
-                        shouldNotify = true,
-                        shouldSaveFinding = true,
-                        result = ai
-                    )
+                    // 50..(threshold-1): в строгом режиме отклоняем, иначе отправляем на проверку
+                    if (isStrict) {
+                        AiEvaluation(
+                            status = AiStatus.REJECTED,
+                            shouldNotify = notifyRejected,
+                            shouldSaveFinding = shouldSaveRejected,
+                            result = ai
+                        )
+                    } else {
+                        AiEvaluation(
+                            status = AiStatus.NEEDS_REVIEW,
+                            shouldNotify = true,
+                            shouldSaveFinding = true,
+                            result = ai
+                        )
+                    }
                 }
                 else -> {
                     // 0-49: low relevance

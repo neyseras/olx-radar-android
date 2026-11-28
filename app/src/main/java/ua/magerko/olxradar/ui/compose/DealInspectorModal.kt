@@ -832,9 +832,9 @@ fun DealInspectorModal(
                                     Text(
                                         text = when {
                                             isAiRejected -> "Не соответствует условиям поиска"
-                                            isAiError -> "Сбой связи или исчерпан лимит Groq"
+                                            isAiError -> "Сбой связи или исчерпан лимит ИИ"
                                             isAiAnalyzing -> "ИИ сопоставляет фото и описание..."
-                                            isAiQueued -> "Запрос занял > 30 сек и отложен в очередь"
+                                            isAiQueued -> finding.aiRejectReason?.takeIf { it.isNotBlank() } ?: "Отложен в фоновую очередь ИИ"
                                             hasAiSuccess -> "Анализ фото, комплектации и соответствия"
                                             else -> "Проверка по ключевым словам и цене"
                                         },
@@ -1294,7 +1294,14 @@ fun DealInspectorModal(
                                     )
                                 }
                                 Text(
-                                    text = "Анализ этого лота занял более 30 секунд и был перенесён в фоновую очередь ИИ-потока, чтобы не блокировать поиск. Он будет обработан автоматически.",
+                                    text = buildString {
+                                        append("Лот отложен в фоновую очередь ИИ-потока, чтобы не попадать в «Подходящие» без проверки.")
+                                        val errInfo = finding.aiRejectReason?.takeIf { it.isNotBlank() }
+                                        if (errInfo != null) {
+                                            append("\nПричина: ")
+                                            append(errInfo)
+                                        }
+                                    },
                                     color = CyberneticOnSurface,
                                     fontSize = 12.sp,
                                     lineHeight = 16.sp

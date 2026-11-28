@@ -1830,7 +1830,9 @@ private fun AiSettingsCard(
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Row(
-                                modifier = Modifier.fillMaxWidth(),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onToggleBackupAi(!isBackupAiEnabled) },
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
@@ -1847,7 +1849,7 @@ private fun AiSettingsCard(
                                     )
                                     Column {
                                         Text("Резервный провайдер (Failover)", color = CyberneticOnSurface, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                                        Text("Переход при лимитах 429", color = CyberneticOnSurfaceVariant, fontSize = 11.sp)
+                                        Text("Переход при лимитах 429 / 402 и сбоях", color = CyberneticOnSurfaceVariant, fontSize = 11.sp)
                                     }
                                 }
 
@@ -2799,13 +2801,21 @@ private fun BackgroundStabilityCard(
     context: Context,
     appSettings: AppPreferences.Snapshot
 ) {
-    var ignoringBatteryOpt by remember {
-        mutableStateOf(
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
-                pm?.isIgnoringBatteryOptimizations(context.packageName) == true
-            } else true
-        )
+    fun checkIgnoringBattery(): Boolean = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+        val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+        pm?.isIgnoringBatteryOptimizations(context.packageName) == true
+    } else true
+
+    var ignoringBatteryOpt by remember { mutableStateOf(checkIgnoringBattery()) }
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                ignoringBatteryOpt = checkIgnoringBattery()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     RadarSurfaceCard(shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {

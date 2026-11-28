@@ -476,4 +476,39 @@ class OlxParserTest {
         assertTrue(url.contains("owner_type=private"))
         assertTrue(url.contains("filter_enum_state[0]=used") || url.contains("filter_enum_state%5B0%5D=used"))
     }
+
+    @Test
+    fun testParseListings_deliveryFlagRespectsActualStatusNotJsonObjectText() {
+        val jsonStr = """
+            {
+                "data": [
+                    {
+                        "id": 1001,
+                        "url": "https://www.olx.ua/d/1001",
+                        "title": "No Delivery Lot",
+                        "description": "Test",
+                        "params": [],
+                        "location": {"city": {"id": 1, "name": "Київ"}},
+                        "safedeal": {"action": false, "available": false},
+                        "delivery": {"rock": {"active": false, "offer_id": null}}
+                    },
+                    {
+                        "id": 1002,
+                        "url": "https://www.olx.ua/d/1002",
+                        "title": "With Delivery Lot",
+                        "description": "Test",
+                        "params": [],
+                        "location": {"city": {"id": 1, "name": "Київ"}},
+                        "safedeal": {"action": false, "available": true},
+                        "delivery": null
+                    }
+                ]
+            }
+        """.trimIndent()
+
+        val listings = OlxParser.parseListings(jsonStr)
+        assertEquals(2, listings.size)
+        assertFalse("Inactive delivery JSON object must not set isDelivery=true", listings[0].isDelivery)
+        assertTrue("safedeal.available=true must set isDelivery=true", listings[1].isDelivery)
+    }
 }

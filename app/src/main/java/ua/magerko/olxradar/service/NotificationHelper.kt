@@ -29,7 +29,10 @@ class NotificationHelper(private val context: Context) {
     companion object {
         private const val TAG = "NotificationHelper"
         const val SERVICE_CHANNEL_ID = "olx_radar_service"
-        const val ALERTS_CHANNEL_ID = "olx_radar_alerts"
+        const val ALERTS_CHANNEL_ID = "olx_radar_alerts_sv"
+        private const val ALERTS_CHANNEL_SOUND_ONLY = "olx_radar_alerts_s"
+        private const val ALERTS_CHANNEL_VIBRATE_ONLY = "olx_radar_alerts_v"
+        private const val ALERTS_CHANNEL_SILENT = "olx_radar_alerts_silent"
         const val SERVICE_NOTIFICATION_ID = 1001
         private const val ALERT_DEDUP_WINDOW_MS = 10 * 60 * 1000L
 
@@ -65,7 +68,7 @@ class NotificationHelper(private val context: Context) {
             }
             notificationManager.createNotificationChannel(serviceChannel)
 
-            val alertChannel = NotificationChannel(
+            val alertChannelSV = NotificationChannel(
                 ALERTS_CHANNEL_ID,
                 context.getString(R.string.notification_channel_name),
                 NotificationManager.IMPORTANCE_HIGH
@@ -76,8 +79,56 @@ class NotificationHelper(private val context: Context) {
                 enableVibration(true)
                 setShowBadge(true)
             }
-            notificationManager.createNotificationChannel(alertChannel)
+            notificationManager.createNotificationChannel(alertChannelSV)
+
+            val alertChannelS = NotificationChannel(
+                ALERTS_CHANNEL_SOUND_ONLY,
+                "${context.getString(R.string.notification_channel_name)} (только звук)",
+                NotificationManager.IMPORTANCE_HIGH
+            ).apply {
+                description = context.getString(R.string.notification_channel_desc)
+                enableLights(true)
+                lightColor = Color.CYAN
+                enableVibration(false)
+                setShowBadge(true)
+            }
+            notificationManager.createNotificationChannel(alertChannelS)
+
+            val alertChannelV = NotificationChannel(
+                ALERTS_CHANNEL_VIBRATE_ONLY,
+                "${context.getString(R.string.notification_channel_name)} (только вибрация)",
+                NotificationManager.IMPORTANCE_HIGH
+            ).apply {
+                description = context.getString(R.string.notification_channel_desc)
+                enableLights(true)
+                lightColor = Color.CYAN
+                setSound(null, null)
+                enableVibration(true)
+                setShowBadge(true)
+            }
+            notificationManager.createNotificationChannel(alertChannelV)
+
+            val alertChannelSilent = NotificationChannel(
+                ALERTS_CHANNEL_SILENT,
+                "${context.getString(R.string.notification_channel_name)} (без звука и вибрации)",
+                NotificationManager.IMPORTANCE_LOW
+            ).apply {
+                description = context.getString(R.string.notification_channel_desc)
+                enableLights(true)
+                lightColor = Color.CYAN
+                setSound(null, null)
+                enableVibration(false)
+                setShowBadge(true)
+            }
+            notificationManager.createNotificationChannel(alertChannelSilent)
         }
+    }
+
+    private fun resolveAlertChannelId(soundEnabled: Boolean, vibrationEnabled: Boolean): String = when {
+        soundEnabled && vibrationEnabled -> ALERTS_CHANNEL_ID
+        soundEnabled && !vibrationEnabled -> ALERTS_CHANNEL_SOUND_ONLY
+        !soundEnabled && vibrationEnabled -> ALERTS_CHANNEL_VIBRATE_ONLY
+        else -> ALERTS_CHANNEL_SILENT
     }
 
     fun buildServiceNotification(statusText: String, isPaused: Boolean): Notification {
@@ -245,7 +296,8 @@ class NotificationHelper(private val context: Context) {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val builder = NotificationCompat.Builder(context, ALERTS_CHANNEL_ID)
+        val channelId = resolveAlertChannelId(appSnap.notifSoundEnabled, appSnap.notifVibrationEnabled)
+        val builder = NotificationCompat.Builder(context, channelId)
             .setSmallIcon(R.drawable.ic_radar)
             .setContentTitle(title)
             .setContentText(body)
@@ -254,7 +306,10 @@ class NotificationHelper(private val context: Context) {
             .setAutoCancel(true)
             .apply { if (appSnap.notifGroupByRadar) setGroup(groupKey) }
             .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN)
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setPriority(
+                if (!appSnap.notifSoundEnabled && !appSnap.notifVibrationEnabled) NotificationCompat.PRIORITY_LOW
+                else NotificationCompat.PRIORITY_HIGH
+            )
             .setDefaults(notifDefaults)
             .setSilent(!appSnap.notifSoundEnabled && !appSnap.notifVibrationEnabled)
             .addAction(R.drawable.ic_open, context.getString(R.string.action_open_olx), pBrowserIntent)
@@ -284,7 +339,7 @@ class NotificationHelper(private val context: Context) {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val summaryNotification = NotificationCompat.Builder(context, ALERTS_CHANNEL_ID)
+        val summaryNotification = NotificationCompat.Builder(context, channelId)
             .setSmallIcon(R.drawable.ic_radar)
             .setContentTitle(context.getString(R.string.app_name))
             .setContentText(context.getString(R.string.notif_group_summary))

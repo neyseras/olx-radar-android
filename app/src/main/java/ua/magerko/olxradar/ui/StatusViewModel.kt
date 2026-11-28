@@ -141,12 +141,16 @@ class StatusViewModel(
     fun setAiEnabled(enabled: Boolean) {
         aiPreferences.isAiEnabled = enabled
         aiEnabled.value = enabled
+        if (enabled) {
+            ua.magerko.olxradar.ai.AiQueueManager.resumeFromConfigChange()
+        }
         scheduleBackup()
     }
 
     fun setApiKey(key: String) {
         aiPreferences.apiKey = key
         aiApiKeyMasked.value = aiPreferences.getMaskedApiKey()
+        ua.magerko.olxradar.ai.AiQueueManager.resumeFromConfigChange()
         scheduleBackup()
     }
 
@@ -243,12 +247,16 @@ class StatusViewModel(
         aiModelId.value = aiPreferences.modelId
         aiApiKeyMasked.value = aiPreferences.getMaskedApiKey()
         isModelVerified.value = true
+        ua.magerko.olxradar.ai.AiQueueManager.resumeFromConfigChange()
         scheduleBackup()
     }
 
     fun setBackupAiEnabled(enabled: Boolean) {
         aiPreferences.isBackupAiEnabled = enabled
         isBackupAiEnabled.value = enabled
+        if (enabled) {
+            ua.magerko.olxradar.ai.AiQueueManager.resumeFromConfigChange()
+        }
         scheduleBackup()
     }
 
@@ -270,6 +278,7 @@ class StatusViewModel(
         backupModelId.value = aiPreferences.backupModelId
         backupApiKeyMasked.value = aiPreferences.getMaskedBackupApiKey()
         isBackupModelVerified.value = true
+        ua.magerko.olxradar.ai.AiQueueManager.resumeFromConfigChange()
         scheduleBackup()
     }
 

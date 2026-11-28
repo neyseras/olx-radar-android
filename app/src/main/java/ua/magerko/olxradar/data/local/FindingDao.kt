@@ -49,6 +49,9 @@ interface FindingDao {
     @Query("SELECT * FROM findings WHERE ai_status = 'queued' AND watch_id = :watchId ORDER BY found_at DESC LIMIT :limit")
     fun getQueuedFindingsByWatchFlow(watchId: Long, limit: Int = 200): Flow<List<Finding>>
 
+    @Query("SELECT * FROM findings WHERE ai_status = 'queued' ORDER BY found_at ASC")
+    suspend fun getQueuedFindings(): List<Finding>
+
     @Query("SELECT COUNT(*) FROM findings WHERE ai_status = 'queued'")
     fun getQueuedFindingsCountFlow(): Flow<Int>
 

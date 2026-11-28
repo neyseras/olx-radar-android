@@ -633,4 +633,91 @@ class AiFilterEngineTest {
         assertEquals(1, AiThoughtLogger.logsFlow.value.size)
         assertTrue(AiThoughtLogger.asFormattedText().contains("Analyzing GPU cooler and VRAM chips"))
     }
+
+    @Test
+    fun testEvaluateListing_onHttp402Error_queuesInsteadOfMatching() = runBlocking {
+        val serverSocket = java.net.ServerSocket(0, 10, java.net.InetAddress.getByName("127.0.0.1"))
+        val serverThread = Thread {
+            while (!serverSocket.isClosed) {
+                try {
+                    val client = serverSocket.accept()
+                    client.use { sock ->
+                        val reader = sock.getInputStream().bufferedReader()
+                        while (true) {
+                            val line = reader.readLine() ?: break
+                            if (line.isEmpty()) break
+                        }
+                        val json = """{"error":{"message":"Insufficient credits"}}"""
+                        val resp = "HTTP/1.1 402 Payment Required\r\n" +
+                            "Content-Type: application/json\r\n" +
+                            "Content-Length: ${json.toByteArray(Charsets.UTF_8).size}\r\n" +
+                            "Connection: close\r\n\r\n$json"
+                        sock.getOutputStream().write(resp.toByteArray(Charsets.UTF_8))
+                        sock.getOutputStream().flush()
+                    }
+                } catch (_: Exception) {
+                    break
+                }
+            }
+        }.apply { isDaemon = true; start() }
+        try {
+            aiPreferences.applyProviderConfig(
+                newProvider = "openrouter",
+                newBaseUrl = "http://127.0.0.1:${serverSocket.localPort}/v1",
+                newApiKey = "sk-or-test",
+                newModelId = "qwen/qwen-2.5-vl-72b-instruct:free",
+                isVerified = true
+            )
+            aiPreferences.isAiEnabled = true
+
+            val listing = createSampleListing(id = 40201L).copy(photoUrl = null, photoUrls = emptyList())
+            val watch = createSampleWatch()
+
+            val eval = engine.evaluateListing(listing, watch)
+            assertEquals("HTTP 402 must enqueue listing, not push to Matches", AiStatus.QUEUED, eval.status)
+            assertFalse("Queued listing must not notify yet", eval.shouldNotify)
+            assertTrue("Queued listing must be saved to DB queue", eval.shouldSaveFinding)
+            assertTrue(eval.errorMessage?.contains("402") == true)
+
+            val directEval = engine.evaluateListingDirect(listing, watch)
+            assertEquals("Direct retry failure must remain QUEUED", AiStatus.QUEUED, directEval.status)
+            assertFalse(directEval.shouldNotify)
+        } finally {
+            runCatching { serverSocket.close() }
+            serverThread.interrupt()
+            AiQueueManager.cancelAll()
+        }
+    }
+
+    @Test
+    fun testFiltrationToggles_checkSuspiciousAndStrictMode() {
+        val defective = AiAnalysisResult(
+            isMatch = true,
+            confidence = 70,
+            detectedProduct = "RX 470",
+            detectedModel = "RX 470",
+            detectedSpecs = null,
+            photoMatchesTitle = false,
+            condition = "broken",
+            completeness = "complete",
+            visibleDefects = listOf("Broken fan"),
+            isSuspicious = true,
+            categoryMatch = true,
+            reasons = listOf("Broken fan"),
+            rejectReason = null
+        )
+
+        // When checkSuspicious = false and strictMode = false -> only confidence < threshold triggers NEEDS_REVIEW, defects ignored
+        aiPreferences.isCheckSuspicious = false
+        aiPreferences.isStrictMode = false
+        val evalDisabledSuspicious = engine.evaluateResult(defective.copy(confidence = 85, photoMatchesTitle = true))
+        assertEquals(AiStatus.MATCH, evalDisabledSuspicious.status)
+
+        // When checkSuspicious = true and strictMode = true -> defective / suspicious / photo mismatch -> REJECTED
+        aiPreferences.isCheckSuspicious = true
+        aiPreferences.isStrictMode = true
+        val evalStrict = engine.evaluateResult(defective)
+        assertEquals(AiStatus.REJECTED, evalStrict.status)
+        assertFalse(evalStrict.shouldNotify)
+    }
 }

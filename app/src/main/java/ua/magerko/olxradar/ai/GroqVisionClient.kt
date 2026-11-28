@@ -132,12 +132,17 @@ class GroqVisionClient(
         return if (raw.startsWith("http://") || raw.startsWith("https://")) raw else "https://$raw"
     }
 
+    fun isPrimaryLocalUrl(): Boolean {
+        val url = getBaseUrl()
+        return url.contains("localhost") || url.contains("127.0.0.1") || url.contains("192.168.") || url.contains("10.")
+    }
+
     fun getCompletionsEndpoint(baseUrl: String = getBaseUrl()): String = "$baseUrl/chat/completions"
     fun getModelsEndpoint(baseUrl: String = getBaseUrl()): String = "$baseUrl/models"
 
     /**
      * Анализирует объявление OLX с поддержкой мгновенной ротации (Circuit Breaker & Failover).
-     * Если основной провайдер (например, Groq) возвращает 429 Too Many Requests или находится на кулдауне,
+     * Если основной провайдер возвращает 429/402/ошибку сети или находится на кулдауне,
      * запрос немедленно перенаправляется на резервный провайдер (OpenRouter / 2-й ключ / Custom).
      */
     suspend fun analyzeListing(
@@ -181,10 +186,10 @@ class GroqVisionClient(
         val userText = buildUserPrompt(listing, watch, base64Images.isNotEmpty())
         val now = System.currentTimeMillis()
 
-        // 1. Circuit Breaker: если основной провайдер на кулдауне из-за недавнего 429 и есть резервный
+        // 1. Circuit Breaker: если основной провайдер на кулдауне (429/402) и есть резервный
         if (now < primaryCoolingUntilMs && backupTarget != null) {
             val remainingSec = (primaryCoolingUntilMs - now) / 1000
-            AiThoughtLogger.logEvent("⚡ [Circuit Breaker] Основной провайдер ($primaryProvider) на кулдауне ещё ${remainingSec}с (429 Rate Limit). Запрос сразу направлен на резервный (${backupTarget.provider} - ${backupTarget.modelId}).")
+            AiThoughtLogger.logEvent("⚡ [Circuit Breaker] Основной провайдер ($primaryProvider) на кулдауне ещё ${remainingSec}с. Запрос сразу направлен на резервный (${backupTarget.provider} - ${backupTarget.modelId}).")
             val backupResult = executeOnTarget(backupTarget, userText, base64Images, allowRetries = false)
             if (backupResult.isSuccess) {
                 return@withContext backupResult
@@ -225,10 +230,18 @@ class GroqVisionClient(
                 }
             }
 
-            if (backupTarget != null && (exception is java.io.IOException || exception?.message?.contains("500") == true || exception?.message?.contains("503") == true)) {
-                AiThoughtLogger.logEvent("⚠️ Сбой основного провайдера (${exception?.message}). Мгновенное переключение на резервный (${backupTarget.provider})...")
+            if (backupTarget != null && exception != null) {
+                val httpCode = (exception as? HttpStatusException)?.statusCode
+                if (httpCode in listOf(401, 402, 403)) {
+                    // При 402/401/403 ставим основной провайдер на долгий кулдаун (5 мин), чтобы не тратить время на повторные 402
+                    primaryCoolingUntilMs = System.currentTimeMillis() + 300_000L
+                }
+                AiThoughtLogger.logEvent("⚠️ [Failover] Сбой основного провайдера (${exception.message}). Мгновенное переключение на резервный (${backupTarget.provider} - ${backupTarget.modelId})...")
                 val fallbackResult = executeOnTarget(backupTarget, userText, base64Images, allowRetries = false)
                 if (fallbackResult.isSuccess) {
+                    return@withContext fallbackResult
+                } else {
+                    AiThoughtLogger.logEvent("❌ Резервный провайдер (${backupTarget.provider}) также вернул ошибку: ${fallbackResult.exceptionOrNull()?.message}")
                     return@withContext fallbackResult
                 }
             }
@@ -408,6 +421,8 @@ class GroqVisionClient(
                 Result.failure(IllegalArgumentException("Модель '$cleanModel' НЕ поддерживает изображения (не является Vision-моделью). Выберите модель со зрением."))
             } else if (msg.contains("401") || msg.contains("Unauthorized") || msg.contains("invalid_api_key")) {
                 Result.failure(IllegalArgumentException("Ошибка авторизации (401 Unauthorized): неверный API-ключ."))
+            } else if (msg.contains("402") || msg.contains("Payment Required") || msg.contains("insufficient", ignoreCase = true) || msg.contains("credits", ignoreCase = true)) {
+                Result.failure(IllegalArgumentException("Недостаточно средств / лимит (402 Payment Required): ${cleanServerErrorMessage(msg)}"))
             } else if (msg.contains("404") || msg.contains("model_not_found") || msg.contains("does not exist")) {
                 Result.failure(IllegalArgumentException("Модель '$cleanModel' не найдена на сервере $cleanBaseUrl (HTTP 404)."))
             } else {
@@ -687,7 +702,7 @@ ${listing.description.ifBlank { "Описание отсутствует" }}
                 } catch (_: Exception) {
                     ""
                 }
-                throw RuntimeException("Groq API HTTP $statusCode: $errBody")
+                throw HttpStatusException(statusCode, "AI API HTTP $statusCode: $errBody")
             }
         } finally {
             conn.disconnect()
@@ -722,7 +737,7 @@ ${listing.description.ifBlank { "Описание отсутствует" }}
                 } catch (_: Exception) {
                     ""
                 }
-                throw RuntimeException("Groq API HTTP $statusCode: $errBody")
+                throw HttpStatusException(statusCode, "AI API HTTP $statusCode: $errBody")
             }
         } finally {
             conn.disconnect()
@@ -730,4 +745,5 @@ ${listing.description.ifBlank { "Описание отсутствует" }}
     }
 
     class HttpRateLimitException(message: String, val retryAfterMs: Long?) : RuntimeException(message)
+    class HttpStatusException(val statusCode: Int, message: String) : RuntimeException(message)
 }

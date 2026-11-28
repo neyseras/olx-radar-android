@@ -119,7 +119,8 @@ class MonitorService : Service() {
             engine = aiFilterEngine,
             database = db,
             notificationHelper = notificationHelper,
-            prefs = prefs
+            prefs = prefs,
+            context = this
         )
     }
 
@@ -483,7 +484,7 @@ class MonitorService : Service() {
                                     aiModel = aiEval.result?.detectedModel ?: existingFinding.aiModel,
                                     aiPhotoMatch = aiEval.result?.photoMatchesTitle ?: existingFinding.aiPhotoMatch,
                                     aiReasons = aiEval.result?.reasons?.joinToString("\n• ", prefix = "• ") ?: existingFinding.aiReasons,
-                                    aiRejectReason = aiEval.result?.rejectReason ?: existingFinding.aiRejectReason,
+                                    aiRejectReason = aiEval.result?.rejectReason ?: aiEval.errorMessage ?: existingFinding.aiRejectReason,
                                     aiDetailsJson = aiEval.result?.toJsonString() ?: existingFinding.aiDetailsJson,
                                     isDelivery = listing.isDelivery,
                                     oldPrice = if (isPriceDrop) normalizedOldPrice else existingFinding.oldPrice,
@@ -513,7 +514,7 @@ class MonitorService : Service() {
                                     aiModel = aiEval.result?.detectedModel,
                                     aiPhotoMatch = aiEval.result?.photoMatchesTitle,
                                     aiReasons = aiEval.result?.reasons?.joinToString("\n• ", prefix = "• "),
-                                    aiRejectReason = aiEval.result?.rejectReason,
+                                    aiRejectReason = aiEval.result?.rejectReason ?: aiEval.errorMessage,
                                     aiDetailsJson = aiEval.result?.toJsonString(),
                                     isDelivery = listing.isDelivery,
                                     oldPrice = if (isPriceDrop) normalizedOldPrice else null,
