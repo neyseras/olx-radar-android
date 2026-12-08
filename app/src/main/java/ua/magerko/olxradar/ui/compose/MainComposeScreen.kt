@@ -364,6 +364,7 @@ fun MainComposeScreen(
                                                     compactMode = appSettings.compactCards,
                                                     showMarketDiff = appSettings.showMarketDiff,
                                                     reduceAnimations = appSettings.reduceAnimations || !isSelected,
+                                                    isTabVisible = isSelected,
                                                     radarStatus = radarStatus,
                                                     onTogglePause = { statusViewModel.toggleMonitoringPause() },
                                                     onSetSortMode = { findingsViewModel.setSortMode(it) },
@@ -411,6 +412,7 @@ fun MainComposeScreen(
                                                     radarStatus = radarStatus,
                                                     globalIntervalSec = currentInterval,
                                                     reduceAnimations = appSettings.reduceAnimations || !isSelected,
+                                                    isTabVisible = isSelected,
                                                     initialSharedOlxUrl = initialSharedOlxUrl,
                                                     onClearSharedOlxUrl = onClearSharedOlxUrl,
                                                     onToggleActive = { watch, active ->
@@ -441,6 +443,7 @@ fun MainComposeScreen(
                                             NavigationTab.AI_LIVE -> {
                                                 AiLiveStreamScreen(
                                                     reduceAnimations = appSettings.reduceAnimations || !isSelected,
+                                                    isTabVisible = isSelected,
                                                     onNavigateToSettings = { selectTab(NavigationTab.SETTINGS) }
                                                 )
                                             }

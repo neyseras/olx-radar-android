@@ -72,6 +72,7 @@ fun FindingsFeedScreen(
     compactMode: Boolean = false,
     showMarketDiff: Boolean = true,
     reduceAnimations: Boolean = false,
+    isTabVisible: Boolean = true,
     radarStatus: ServiceStatus = ServiceStatus(),
     onTogglePause: (() -> Unit)? = null,
     onSetSortMode: ((FindingsSortMode) -> Unit)? = null,
@@ -106,7 +107,11 @@ fun FindingsFeedScreen(
 
     // Общий таймер для относительного времени (1 раз в 30с вместо вызова на каждый кадр скролла)
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(Unit) {
+    // Таймер относительного времени работает только на видимой вкладке:
+    // скрытые вкладки остаются в композиции (visitedTabs), и без гейта лента
+    // перекомпозировалась в фоне каждые 30 секунд.
+    LaunchedEffect(isTabVisible) {
+        if (!isTabVisible) return@LaunchedEffect
         while (true) {
             kotlinx.coroutines.delay(30_000L)
             nowMs = System.currentTimeMillis()

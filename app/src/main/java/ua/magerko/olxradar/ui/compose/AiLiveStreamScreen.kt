@@ -41,6 +41,7 @@ import ua.magerko.olxradar.ai.LiveAiItem
 @Composable
 fun AiLiveStreamScreen(
     reduceAnimations: Boolean = false,
+    isTabVisible: Boolean = true,
     onNavigateToSettings: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
@@ -52,7 +53,8 @@ fun AiLiveStreamScreen(
     var showQueueSheet by remember { mutableStateOf(false) }
 
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(Unit) {
+    LaunchedEffect(isTabVisible) {
+        if (!isTabVisible) return@LaunchedEffect
         while (true) {
             kotlinx.coroutines.delay(15_000L)
             nowMs = System.currentTimeMillis()

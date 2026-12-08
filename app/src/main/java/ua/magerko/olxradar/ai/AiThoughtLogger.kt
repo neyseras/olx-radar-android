@@ -4,7 +4,9 @@ import android.content.Context
 import android.util.Log
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -106,17 +108,29 @@ object AiThoughtLogger {
         }
     }
 
-    private fun saveToDiskAsync() {
-        val dir = storageDir ?: return
-        val snapshot = synchronized(logs) { logs.toList() }
-        scope.launch {
-            try {
-                val array = JSONArray()
-                snapshot.forEach { array.put(it.toJson()) }
-                val file = File(dir, FILE_NAME)
-                file.writeText(array.toString())
-            } catch (e: Exception) {
-                Log.w(TAG, "Failed to save thought logs to disk: ${e.message}")
+    private val flushLock = Any()
+    private var flushJob: Job? = null
+
+    /**
+     * Публикация в Flow и запись файла — скопом не чаще раза в ~700мс после
+     * последнего события: при активной работе ИИ события идут пачками, и
+     * полная перезапись файла логов на каждый из них — лишняя нагрузка.
+     */
+    private fun scheduleFlush() {
+        synchronized(flushLock) {
+            flushJob?.cancel()
+            flushJob = scope.launch {
+                delay(700)
+                val snapshot = synchronized(logs) { logs.toList() }
+                _logsFlow.value = snapshot
+                val dir = storageDir ?: return@launch
+                try {
+                    val array = JSONArray()
+                    snapshot.forEach { array.put(it.toJson()) }
+                    File(dir, FILE_NAME).writeText(array.toString())
+                } catch (e: Exception) {
+                    Log.w(TAG, "Failed to save thought logs to disk: ${e.message}")
+                }
             }
         }
     }
@@ -125,9 +139,8 @@ object AiThoughtLogger {
         synchronized(logs) {
             logs.addFirst(entry)
             while (logs.size > MAX_LOGS) logs.removeLast()
-            _logsFlow.value = logs.toList()
         }
-        saveToDiskAsync()
+        scheduleFlush()
     }
 
     fun logEvent(message: String, radarTitle: String = "Система ИИ", status: String = "INFO") {
@@ -146,6 +159,10 @@ object AiThoughtLogger {
     }
 
     fun clear() {
+        synchronized(flushLock) {
+            flushJob?.cancel()
+            flushJob = null
+        }
         synchronized(logs) {
             logs.clear()
             _logsFlow.value = emptyList()

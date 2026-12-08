@@ -642,6 +642,11 @@ class AiFilterEngineTest {
         AiThoughtLogger.clear()
         assertEquals(0, AiThoughtLogger.logsFlow.value.size)
         AiThoughtLogger.log(entry)
+        // Публикация в Flow теперь coalesced (~700мс), дожидаемся flush-а
+        val deadline = System.currentTimeMillis() + 3000
+        while (AiThoughtLogger.logsFlow.value.isEmpty() && System.currentTimeMillis() < deadline) {
+            Thread.sleep(50)
+        }
         assertEquals(1, AiThoughtLogger.logsFlow.value.size)
         assertTrue(AiThoughtLogger.asFormattedText().contains("Analyzing GPU cooler and VRAM chips"))
     }

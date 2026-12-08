@@ -53,6 +53,7 @@ fun RadarsManagementScreen(
     radarStatus: ServiceStatus = ServiceStatus(),
     globalIntervalSec: Int = 25,
     reduceAnimations: Boolean = false,
+    isTabVisible: Boolean = true,
     initialSharedOlxUrl: String? = null,
     onClearSharedOlxUrl: (() -> Unit)? = null,
     onToggleActive: (Watch, Boolean) -> Unit,
@@ -81,7 +82,10 @@ fun RadarsManagementScreen(
     }
 
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(Unit) {
+    // Как и в ленте: таймер только на видимой вкладке, иначе скрытый экран
+    // перекомпозируется в фоне каждые 10 секунд.
+    LaunchedEffect(isTabVisible) {
+        if (!isTabVisible) return@LaunchedEffect
         while (true) {
             kotlinx.coroutines.delay(10_000L)
             nowMs = System.currentTimeMillis()

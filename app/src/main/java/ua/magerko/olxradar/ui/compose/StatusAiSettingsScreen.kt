@@ -148,7 +148,9 @@ fun StatusAiSettingsScreen(
         totalDbFindings = statusViewModel.getTotalFindingsCount()
     }
 
-    val aiThoughtLogs by ua.magerko.olxradar.ai.AiThoughtLogger.logsFlow.collectAsState()
+    // AiThoughtLogger.logsFlow специально НЕ собираем на уровне экрана:
+    // каждое ИИ-событие перекомпозировало бы весь экран настроек.
+    // Подписка — только внутри DevLogsCard и диалога логов (см. ниже).
     val blockedSellers by statusViewModel.blockedSellers.collectAsState()
 
     var pendingEncryptedBackupJson by remember { mutableStateOf<String?>(null) }
@@ -262,9 +264,9 @@ fun StatusAiSettingsScreen(
                         radarStatus = radarStatus,
                         watches = watches,
                         checksCount = radarStatus.checksCount,
-                        pssMb = processPssMb,
+                        pssMbProvider = { processPssMb },
                         currentIntervalSec = currentInterval,
-                        nowMs = nowMs,
+                        nowMsProvider = { nowMs },
                         onSelectInterval = { statusViewModel.setInterval(it) },
                         onTogglePause = { statusViewModel.toggleMonitoringPause() }
                     )
@@ -322,7 +324,7 @@ fun StatusAiSettingsScreen(
 
             if (showSection(SettingsCategory.AI)) {
                 item(key = "ai_activity") {
-                    AiLiveActivityCard(aiEnabled = aiEnabled, nowMs = nowMs)
+                    AiLiveActivityCard(aiEnabled = aiEnabled, nowMsProvider = { nowMs })
                 }
 
                 item(key = "ai_settings") {
@@ -376,7 +378,7 @@ fun StatusAiSettingsScreen(
                         context = context,
                         appSettings = appSettings,
                         totalDbFindings = totalDbFindings,
-                        nowMs = nowMs,
+                        nowMsProvider = { nowMs },
                         onBackupNow = {
                             coroutineScope.launch {
                                 val res = statusViewModel.runBackupNow()
@@ -423,7 +425,6 @@ fun StatusAiSettingsScreen(
                 item(key = "dev_logs") {
                     DevLogsCard(
                         context = context,
-                        aiThoughtLogsCount = aiThoughtLogs.size,
                         onOpenAiThoughts = { showAiThoughtsDialog = true }
                     )
                 }
@@ -558,6 +559,7 @@ fun StatusAiSettingsScreen(
     }
 
     if (showAiThoughtsDialog) {
+        val aiThoughtLogs by ua.magerko.olxradar.ai.AiThoughtLogger.logsFlow.collectAsState()
         AiThoughtsDialog(
             logs = aiThoughtLogs,
             onDismiss = { showAiThoughtsDialog = false }
@@ -795,12 +797,16 @@ private fun DiagnosticsAndMonitoringCard(
     radarStatus: ServiceStatus,
     watches: List<ua.magerko.olxradar.data.model.Watch>,
     checksCount: Long,
-    pssMb: Int,
+    pssMbProvider: () -> Int,
     currentIntervalSec: Int,
-    nowMs: Long,
+    nowMsProvider: () -> Long,
     onSelectInterval: (Int) -> Unit,
     onTogglePause: () -> Unit
 ) {
+    // Таймер экрана (5с) читаем только здесь, в карточке, а не на уровне экрана:
+    // иначе весь экран настроек перекомпозировался каждые 5 секунд.
+    val pssMb = pssMbProvider()
+    val nowMs = nowMsProvider()
     val activeRadarCount = watches.count { it.isActive }
     val activeRatio = if (watches.isEmpty()) 0f else activeRadarCount.toFloat() / watches.size
     val lastPollText = CachedFormatters.formatShortAgo(radarStatus.lastCheckedAt, nowMs)
@@ -1402,13 +1408,14 @@ private fun StorageAndUninstallBackupCard(
     context: Context,
     appSettings: AppPreferences.Snapshot,
     totalDbFindings: Int,
-    nowMs: Long,
+    nowMsProvider: () -> Long,
     onBackupNow: () -> Unit,
     onImportFull: () -> Unit,
     onClearAiCache: () -> Unit,
     onClearRejected: () -> Unit,
     onClearAllFindings: () -> Unit
 ) {
+    val nowMs = nowMsProvider()
     RadarSurfaceCard(shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
         Column(
             modifier = Modifier.padding(14.dp),
@@ -1588,7 +1595,8 @@ private fun StorageAndUninstallBackupCard(
 }
 
 @Composable
-private fun AiLiveActivityCard(aiEnabled: Boolean, nowMs: Long) {
+private fun AiLiveActivityCard(aiEnabled: Boolean, nowMsProvider: () -> Long) {
+    val nowMs = nowMsProvider()
     RadarSurfaceCard(shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
         Column(
             modifier = Modifier.padding(14.dp),
@@ -2237,10 +2245,10 @@ private fun AboutAppCard(
 @Composable
 private fun DevLogsCard(
     context: Context,
-    aiThoughtLogsCount: Int,
     onOpenAiThoughts: () -> Unit
 ) {
     val logEntries by AppLog.log.collectAsState()
+    val aiThoughtLogs by ua.magerko.olxradar.ai.AiThoughtLogger.logsFlow.collectAsState()
     val scope = rememberCoroutineScope()
 
     RadarSurfaceCard(
@@ -2263,7 +2271,7 @@ private fun DevLogsCard(
             ) {
                 Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(modifier = Modifier.width(8.dp))
-                Text("Логи мышления ИИ ($aiThoughtLogsCount)", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                Text("Логи мышления ИИ (${aiThoughtLogs.size})", fontSize = 13.sp, fontWeight = FontWeight.Bold)
             }
 
             HorizontalDivider(color = CyberneticCardBorderSoft, thickness = 1.dp)

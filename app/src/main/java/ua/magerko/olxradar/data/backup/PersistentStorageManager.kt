@@ -38,6 +38,14 @@ object PersistentStorageManager {
     @Volatile
     private var debounceJob: Job? = null
 
+    /** Не чаще одного автобэкапа в 10 минут: иначе при активном сканировании
+     *  полный JSON (300 находок + запись в Documents через MediaStore) строится
+     *  после каждого всплеска новых лотов и душит IO/интерфейс. */
+    private const val MIN_AUTO_BACKUP_INTERVAL_MS = 10 * 60_000L
+
+    @Volatile
+    private var lastAutoBackupStartedAtMs: Long = 0L
+
     data class BackupWriteResult(
         val success: Boolean,
         val locationDescription: String,
@@ -76,6 +84,9 @@ object PersistentStorageManager {
         if (!AppPreferences.state.value.autoBackupToPublicStorage) return
 
         synchronized(debounceLock) {
+            val now = System.currentTimeMillis()
+            if (now - lastAutoBackupStartedAtMs < MIN_AUTO_BACKUP_INTERVAL_MS) return
+            lastAutoBackupStartedAtMs = now
             debounceJob?.cancel()
             debounceJob = ioScope.launch {
                 delay(1500L)
@@ -96,6 +107,7 @@ object PersistentStorageManager {
 
         try {
             val now = System.currentTimeMillis()
+            lastAutoBackupStartedAtMs = now
             val fileName = RadarBackup.generateBackupFileName("json", now)
 
             val db = AppDatabase.getInstance(appContext)
