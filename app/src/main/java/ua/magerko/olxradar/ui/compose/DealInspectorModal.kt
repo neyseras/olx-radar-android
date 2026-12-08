@@ -10,6 +10,8 @@ import android.text.Html
 import android.text.format.DateUtils
 import android.widget.Toast
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -31,16 +33,25 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -62,7 +73,6 @@ import java.util.Locale
 fun DealInspectorModal(
     finding: Finding,
     watchTitle: String? = null,
-    sheetState: SheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
     onDismiss: () -> Unit,
     onDelete: () -> Unit = {},
     onToggleFavorite: () -> Unit = {},
@@ -74,6 +84,47 @@ fun DealInspectorModal(
     onBlockSeller: ((String) -> Unit)? = null
 ) {
     val context = LocalContext.current
+    val density = LocalDensity.current
+    val scope = rememberCoroutineScope()
+    val contentScrollState = rememberScrollState()
+
+    // Pull-to-dismiss: рамка карточки неподвижна при прокрутке контента (Dialog,
+    // а не BottomSheet — у шита рамка «ездила» при скролле). Когда контент уже
+    // в самом верху, тяга пальцем вниз сдвигает всю карточку; при отпускании
+    // дальше порога — закрытие, ближе — возврат с анимацией.
+    var dragOffsetY by remember { mutableFloatStateOf(0f) }
+    val dismissThresholdPx = with(density) { 150.dp.toPx() }
+    val dragDismissConnection = remember(contentScrollState) {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (source != NestedScrollSource.Drag) return Offset.Zero
+                return when {
+                    available.y > 0 && !contentScrollState.canScrollBackward -> {
+                        dragOffsetY += available.y
+                        available
+                    }
+                    available.y < 0 && dragOffsetY > 0f -> {
+                        val consumed = minOf(-available.y, dragOffsetY)
+                        dragOffsetY -= consumed
+                        Offset(0f, -consumed)
+                    }
+                    else -> Offset.Zero
+                }
+            }
+        }
+    }
+
+    fun settleDragDismiss() {
+        if (dragOffsetY > dismissThresholdPx) {
+            onDismiss()
+        } else if (dragOffsetY > 0f) {
+            val start = dragOffsetY
+            scope.launch {
+                animate(start, 0f, animationSpec = tween(180)) { value, _ -> dragOffsetY = value }
+            }
+        }
+    }
+
     var isDescExpanded by remember { mutableStateOf(false) }
     var zoomGalleryPage by remember { mutableStateOf<Int?>(null) }
     val isFavorite = finding.isFavorite
@@ -150,9 +201,6 @@ fun DealInspectorModal(
         onOpenUrl(finding.url)
     }
 
-    // Полноэкранный диалог вместо ModalBottomSheet: перетаскивание шита
-    // конфликтовало с прокруткой контента, и рамка «ездила» вверх при скролле вниз.
-    // Здесь рамка неподвижна — прокручивается только содержимое.
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
@@ -160,7 +208,18 @@ fun DealInspectorModal(
         Surface(
             color = CyberneticModalSurface,
             contentColor = CyberneticOnSurface,
-            modifier = Modifier.fillMaxSize()
+            modifier = Modifier
+                .fillMaxSize()
+                .offset { IntOffset(0, dragOffsetY.roundToInt()) }
+                .pointerInput(Unit) {
+                    // Пассивный наблюдатель: на отпускании пальца решаем судьбу pull-to-dismiss
+                    awaitPointerEventScope {
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            if (event.type == PointerEventType.Release) settleDragDismiss()
+                        }
+                    }
+                }
         ) {
         Column(
             modifier = Modifier
@@ -187,7 +246,8 @@ fun DealInspectorModal(
             Column(
                 modifier = Modifier
                     .weight(1f)
-                    .verticalScroll(rememberScrollState())
+                    .nestedScroll(dragDismissConnection)
+                    .verticalScroll(contentScrollState)
                     .padding(horizontal = 16.dp, vertical = 6.dp)
             ) {
                 // Top telemetry bar: Listing ID + Radar badge + AI status + Close
