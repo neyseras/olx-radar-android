@@ -37,6 +37,7 @@ import kotlinx.coroutines.withContext
 import ua.magerko.olxradar.data.backup.RadarBackup
 import ua.magerko.olxradar.data.model.ConditionAnalyzer
 import ua.magerko.olxradar.data.model.Listing
+import ua.magerko.olxradar.data.model.MAX_RADARS
 import ua.magerko.olxradar.data.model.OlxCategory
 import ua.magerko.olxradar.data.model.Watch
 import ua.magerko.olxradar.data.network.OlxCities
@@ -395,7 +396,13 @@ fun RadarsManagementScreen(
 
         // FAB (без лишнего двойного отступа снизу!)
         ExtendedFloatingActionButton(
-            onClick = { showAddDialog = true },
+            onClick = {
+                if (watchesUi.size >= MAX_RADARS) {
+                    Toast.makeText(context, "Максимум $MAX_RADARS радаров. Удалите лишние, чтобы создать новый.", Toast.LENGTH_LONG).show()
+                } else {
+                    showAddDialog = true
+                }
+            },
             icon = { Icon(Icons.Default.Add, contentDescription = null) },
             text = { Text("Добавить радар", fontWeight = FontWeight.Bold) },
             containerColor = CyberneticSecondary,
@@ -606,6 +613,14 @@ fun RadarCard(
                     )
                 }
 
+                if (watch.aiWishes.isNotBlank()) {
+                    RadarBadgeChip(
+                        icon = Icons.Default.AutoAwesome,
+                        text = "ИИ: ${watch.aiWishes.trim().take(48)}",
+                        accent = CyberneticPrimary
+                    )
+                }
+
                 if (watch.publicationAge.isNotBlank() && watch.publicationAge != "any") {
                     val ageLabel = when (watch.publicationAge) {
                         "fresh" -> "<24ч"
@@ -780,6 +795,7 @@ fun AddEditRadarDialog(
     var intervalOverride by remember { mutableStateOf(initialWatch?.intervalSecOverride) }
 
     var stopWords by remember { mutableStateOf(initialWatch?.stopWords ?: "") }
+    var aiWishes by remember { mutableStateOf(initialWatch?.aiWishes ?: "") }
     var mustWords by remember { mutableStateOf(initialWatch?.mustWords ?: "") }
     var mustWordsMode by remember { mutableStateOf(initialWatch?.mustWordsMode ?: "any") }
     var publicationAge by remember { mutableStateOf(initialWatch?.publicationAge ?: "any") }
@@ -832,6 +848,7 @@ fun AddEditRadarDialog(
         notifyMode = notifyMode,
         intervalSecOverride = intervalOverride,
         stopWords = stopWords,
+        aiWishes = aiWishes.trim(),
         mustWords = mustWords,
         mustWordsMode = mustWordsMode,
         publicationAge = publicationAge,
@@ -1117,6 +1134,18 @@ fun AddEditRadarDialog(
                         label = { Text("И (все слова)", fontSize = 11.sp) }
                     )
                 }
+
+                // ПОЖЕЛАНИЯ К ИИ: свободный текст, что именно нужно владельцу
+                OutlinedTextField(
+                    value = aiWishes,
+                    onValueChange = { aiWishes = it },
+                    label = { Text("Пожелания для ИИ") },
+                    placeholder = { Text("Например: нужен именно iPhone 13 Pro, родной аккумулятор без замен, без ремонтов экрана; нужна полная комплектация с коробкой") },
+                    supportingText = { Text("ИИ учитывает эти пожелания при проверке каждого объявления этого радара", fontSize = 10.sp) },
+                    minLines = 2,
+                    maxLines = 4,
+                    modifier = Modifier.fillMaxWidth()
+                )
 
                 // СВЕЖЕСТЬ ОБЪЯВЛЕНИЯ
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {

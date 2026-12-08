@@ -83,6 +83,18 @@ class AiFilterEngineTest {
         priceCurrency = "UAH"
     )
 
+    @Test
+    fun testCacheKeyFor_includesAiWishes() {
+        assertEquals("RX 470", engine.cacheKeyFor(createSampleWatch()))
+
+        val withWishes = createSampleWatch().copy(aiWishes = "  нужен именно Sapphire  ")
+        assertEquals("RX 470 ## ai_wishes: нужен именно Sapphire", engine.cacheKeyFor(withWishes))
+        assertNotEquals(
+            engine.cacheKeyFor(createSampleWatch()),
+            engine.cacheKeyFor(withWishes)
+        )
+    }
+
     // 1. Scenario 1: Suitable product and correct photos
     @Test
     fun testScenario1_suitableProduct_highConfidence_matches() {

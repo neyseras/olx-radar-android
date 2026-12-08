@@ -150,16 +150,16 @@
     <string name="cd_finding_photo">Фото товара</string>
     <string name="cd_add_watch_fab">Создать новый радар</string>
 
-    <!-- Groq Vision AI Strings -->
+    <!-- Vision AI Strings -->
     <string name="ai_status_match">Подходит</string>
     <string name="ai_status_needs_review">Сомнительное</string>
     <string name="ai_status_rejected">Отклонено</string>
     <string name="ai_status_analyzing">AI анализ…</string>
     <string name="ai_status_error">Ошибка AI</string>
-    <string name="ai_settings_header">Groq Vision AI</string>
-    <string name="ai_settings_desc">Интеллектуальный анализ фото и описания с помощью Groq Vision LPU.</string>
-    <string name="ai_enable_switch">Включить Groq Vision AI</string>
-    <string name="ai_api_key_label">Groq API Key</string>
+    <string name="ai_settings_header">Vision AI</string>
+    <string name="ai_settings_desc">Интеллектуальный анализ фото и описания с помощью выбранного ИИ-провайдера.</string>
+    <string name="ai_enable_switch">Включить Vision AI</string>
+    <string name="ai_api_key_label">API-ключ провайдера</string>
     <string name="ai_api_key_configured">Ключ настроен: %1$s</string>
     <string name="ai_api_key_not_configured">Ключ не задан</string>
     <string name="ai_model_label">Модель Vision</string>

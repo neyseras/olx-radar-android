@@ -167,8 +167,8 @@ class AiPreferences(context: Context) {
         set(value) = prefs.edit().putBoolean(KEY_AI_MANUAL_REVIEW_MODE, value).apply()
 
     var maxConcurrentRequests: Int
-        get() = prefs.getInt(KEY_AI_MAX_CONCURRENT, DEFAULT_MAX_CONCURRENT).coerceIn(1, 5)
-        set(value) = prefs.edit().putInt(KEY_AI_MAX_CONCURRENT, value.coerceIn(1, 5)).apply()
+        get() = prefs.getInt(KEY_AI_MAX_CONCURRENT, DEFAULT_MAX_CONCURRENT).coerceIn(1, 10)
+        set(value) = prefs.edit().putInt(KEY_AI_MAX_CONCURRENT, value.coerceIn(1, 10)).apply()
 
     var timeoutSeconds: Int
         get() = prefs.getInt(KEY_AI_TIMEOUT_SEC, DEFAULT_TIMEOUT_SEC).coerceIn(5, 60)

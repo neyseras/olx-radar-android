@@ -170,7 +170,7 @@ class FindingsViewModel(
             findingDao.getQueuedFindingsByWatchFlow(watchId, limit)
         }
         baseFlow.map { list ->
-            if (query.isBlank()) list
+            val filtered = if (query.isBlank()) list
             else {
                 val q = query.trim()
                 list.filter {
@@ -178,12 +178,21 @@ class FindingsViewModel(
                         it.cityName.contains(q, ignoreCase = true)
                 }
             }
+            dedupeByListing(filtered)
         }
     }
         .flowOn(Dispatchers.IO)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val queuedCount: StateFlow<Int> = findingDao.getQueuedFindingsCountFlow()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
+
+    /** Истинное число подходящих находок в БД (не ограничено лимитом показа ленты). */
+    val activeCount: StateFlow<Int> = findingDao.getActiveFindingsCountFlow()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
+
+    /** Истинное число записей в архиве (не ограничено лимитом показа ленты). */
+    val rejectedCount: StateFlow<Int> = findingDao.getRejectedFindingsCountFlow()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
 
     val currentFindings: StateFlow<List<Finding>> = combine(
@@ -283,30 +292,57 @@ class FindingsViewModel(
             }
         }
 
+        // Одно и то же объявление может быть найдено несколькими радарами (разные watchId).
+        // В общей ленте показываем его только один раз.
+        val deduped = dedupeByListing(filtered)
+
         return when (sort) {
-            FindingsSortMode.NEWEST -> filtered.sortedByDescending { it.foundAt }
-            FindingsSortMode.DEAL_SCORE -> filtered.sortedWith(
+            FindingsSortMode.NEWEST -> deduped.sortedByDescending { it.foundAt }
+            FindingsSortMode.DEAL_SCORE -> deduped.sortedWith(
                 compareByDescending<Finding> { it.dealScore ?: -1 }
                     .thenByDescending { it.aiScore ?: -1 }
                     .thenByDescending { it.foundAt }
             )
-            FindingsSortMode.CHEAPEST -> filtered.sortedWith(
+            FindingsSortMode.CHEAPEST -> deduped.sortedWith(
                 compareBy<Finding> { it.price == null }
                     .thenBy { it.price ?: Int.MAX_VALUE }
             )
-            FindingsSortMode.EXPENSIVE -> filtered.sortedWith(
+            FindingsSortMode.EXPENSIVE -> deduped.sortedWith(
                 compareBy<Finding> { it.price == null }
                     .thenByDescending { it.price ?: 0 }
             )
-            FindingsSortMode.AI_SCORE -> filtered.sortedWith(
+            FindingsSortMode.AI_SCORE -> deduped.sortedWith(
                 compareByDescending<Finding> { it.aiScore ?: -1 }
                     .thenByDescending { it.foundAt }
             )
-            FindingsSortMode.CONDITION -> filtered.sortedWith(
+            FindingsSortMode.CONDITION -> deduped.sortedWith(
                 compareByDescending<Finding> { it.conditionScore ?: -1 }
                     .thenByDescending { it.foundAt }
             )
         }
+    }
+
+    /**
+     * Схлопывает дубли одного объявления (listingId), сохранённого разными радарами.
+     * Приоритет: избранная находка, затем самая свежая.
+     */
+    internal fun dedupeByListing(list: List<Finding>): List<Finding> {
+        if (list.size < 2) return list
+        val byListing = LinkedHashMap<Long, Finding>(list.size)
+        for (finding in list) {
+            val prev = byListing[finding.listingId]
+            if (prev == null) {
+                byListing[finding.listingId] = finding
+                continue
+            }
+            val replace = if (finding.isFavorite != prev.isFavorite) {
+                finding.isFavorite
+            } else {
+                finding.foundAt > prev.foundAt
+            }
+            if (replace) byListing[finding.listingId] = finding
+        }
+        return byListing.values.toList()
     }
 
     fun setFeedTab(tab: FindingsFeedTab) {
@@ -320,10 +356,9 @@ class FindingsViewModel(
     }
 
     fun markAsRead(finding: Finding) {
-        if (!finding.isRead) {
-            viewModelScope.launch {
-                findingDao.markAsRead(finding.id, true)
-            }
+        // Одно объявление может присутствовать в нескольких радарах — отмечаем все копии.
+        viewModelScope.launch {
+            findingDao.markAsReadByListingId(finding.listingId, true)
         }
     }
 
@@ -345,14 +380,16 @@ class FindingsViewModel(
     fun toggleFavorite(finding: Finding, onDone: ((Boolean) -> Unit)? = null) {
         val next = !finding.isFavorite
         viewModelScope.launch {
-            findingDao.setFavorite(finding.id, next)
+            // Синхронизируем избранное между копиями объявления в разных радарах.
+            findingDao.setFavoriteByListingId(finding.listingId, next)
             onDone?.invoke(next)
         }
     }
 
     fun deleteFinding(finding: Finding) {
         viewModelScope.launch {
-            findingDao.deleteFinding(finding.id)
+            // Удаляем все копии объявления, иначе после удаления карточка «всплывёт» из другого радара.
+            findingDao.deleteFindingByListingId(finding.listingId)
             ua.magerko.olxradar.ai.AiRuntime.dequeue(finding.listingId)
             ua.magerko.olxradar.ai.AiQueueManager.cancel(finding.listingId)
         }

@@ -20,6 +20,10 @@ import java.util.Locale
 object TelegramNotifier {
 
     private const val TAG = "TelegramNotifier"
+    private const val SENT_DEDUP_WINDOW_MS = 10 * 60 * 1000L
+
+    /** Один и тот же лот может быть найден несколькими радарами — не дублируем сообщение. */
+    private val recentSent = java.util.concurrent.ConcurrentHashMap<Long, Long>()
 
     fun sendFindingAsync(
         context: Context,
@@ -37,6 +41,19 @@ object TelegramNotifier {
         val score = finding.dealScore ?: 0
         if (snap.telegramMinDealScore > 0 && score < snap.telegramMinDealScore && finding.reason != "price_drop") {
             return
+        }
+
+        if (finding.reason != "price_drop") {
+            val now = System.currentTimeMillis()
+            val lastSent = recentSent[finding.listingId]
+            if (lastSent != null && (now - lastSent) < SENT_DEDUP_WINDOW_MS) {
+                AppLog.i(TAG, "Пропуск дублирующего сообщения для лота ${finding.listingId}")
+                return
+            }
+            recentSent[finding.listingId] = now
+            if (recentSent.size > 300) {
+                recentSent.entries.removeIf { it.value < now - SENT_DEDUP_WINDOW_MS }
+            }
         }
 
         scope.launch(Dispatchers.IO) {

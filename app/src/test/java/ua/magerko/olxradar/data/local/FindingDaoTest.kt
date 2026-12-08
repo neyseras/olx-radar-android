@@ -223,4 +223,35 @@ class FindingDaoTest {
         assertEquals(2, activeAfterDelete.size)
         assertFalse(activeAfterDelete.any { it.listingId == 101L })
     }
+
+    @Test
+    fun testDuplicateListingAcrossWatches_isCountedOnceAndMarkedReadTogether() = runBlocking {
+        val template = Finding(
+            watchId = 1L,
+            listingId = 900L,
+            title = "Одно и то же объявление",
+            description = "",
+            price = 1500,
+            currency = "UAH",
+            cityName = "Kyiv",
+            url = "https://olx.ua/d/900",
+            photoUrl = null,
+            reason = "new",
+            createdAt = 1000L,
+            foundAt = 1000L,
+            isRead = false
+        )
+        findingDao.insertFinding(template)
+        // Тот же лот, найденный вторым радаром
+        findingDao.insertFinding(template.copy(watchId = 2L, foundAt = 2000L))
+
+        // В ленте две записи, но счётчики считают объявление один раз
+        assertEquals(2, findingDao.getActiveFindingsFlow().first().size)
+        assertEquals(1, findingDao.getActiveFindingsCountFlow().first())
+        assertEquals(1, findingDao.getUnreadCountFlow().first())
+
+        // Прочтение одной копии помечает объявление прочитанным во всех радарах
+        findingDao.markAsReadByListingId(900L, true)
+        assertEquals(0, findingDao.getUnreadCountFlow().first())
+    }
 }

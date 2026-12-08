@@ -17,6 +17,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import ua.magerko.olxradar.data.local.AppDatabase
 import ua.magerko.olxradar.data.model.Finding
+import ua.magerko.olxradar.data.model.MAX_RADARS
 import ua.magerko.olxradar.data.model.Watch
 import ua.magerko.olxradar.data.prefs.AppPreferences
 import ua.magerko.olxradar.util.AppLog
@@ -217,6 +218,10 @@ object PersistentStorageManager {
             val existing = knownWatches[sig]
             if (existing != null) {
                 if (sourceId > 0L) oldToNewWatchId[sourceId] = existing.id
+                skippedWatches++
+                continue
+            }
+            if (existingWatches.size + importedWatches >= MAX_RADARS) {
                 skippedWatches++
                 continue
             }

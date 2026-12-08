@@ -1,6 +1,7 @@
 package ua.magerko.olxradar.ui
 
 import android.app.Application
+import android.widget.Toast
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
@@ -18,6 +19,7 @@ import ua.magerko.olxradar.data.backup.RadarBackup
 import ua.magerko.olxradar.data.local.FindingDao
 import ua.magerko.olxradar.data.local.WatchDao
 import ua.magerko.olxradar.data.model.Listing
+import ua.magerko.olxradar.data.model.MAX_RADARS
 import ua.magerko.olxradar.data.model.Watch
 import ua.magerko.olxradar.data.network.OlxSearchService
 import ua.magerko.olxradar.service.RadarState
@@ -66,6 +68,10 @@ class WatchesViewModel(
 
     fun duplicateWatch(watch: Watch) {
         viewModelScope.launch {
+            if (watchDao.getWatchesCount() >= MAX_RADARS) {
+                Toast.makeText(getApplication(), "Максимум $MAX_RADARS радаров. Удалите лишние, чтобы дублировать этот.", Toast.LENGTH_LONG).show()
+                return@launch
+            }
             val duplicatedTitle = getApplication<Application>().getString(R.string.watch_duplicate_title, watch.title)
             val copy = watch.copy(
                 id = 0,
@@ -84,6 +90,10 @@ class WatchesViewModel(
 
     fun saveWatch(watch: Watch) {
         viewModelScope.launch {
+            if (watch.id == 0L && watchDao.getWatchesCount() >= MAX_RADARS) {
+                Toast.makeText(getApplication(), "Максимум $MAX_RADARS радаров. Удалите лишние, чтобы создать новый.", Toast.LENGTH_LONG).show()
+                return@launch
+            }
             if (watch.id == 0L) {
                 val clean = if (ua.magerko.olxradar.data.network.OlxCities.isMultiCity(watch.cityName)) {
                     watch.copy(cityId = null)

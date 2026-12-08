@@ -225,3 +225,10 @@ val MIGRATION_10_11 = object : Migration(10, 11) {
         db.execSQL("CREATE INDEX IF NOT EXISTS `idx_price_history_listing_time` ON `price_history` (`listing_id`, `recorded_at`)")
     }
 }
+
+val MIGRATION_11_12 = object : Migration(11, 12) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        // Пожелания владельца к ИИ по каждому радару (ai_wishes)
+        db.execSQL("ALTER TABLE `watches` ADD COLUMN `ai_wishes` TEXT NOT NULL DEFAULT ''")
+    }
+}

@@ -35,8 +35,15 @@ class NotificationActionReceiver : BroadcastReceiver() {
         CoroutineScope(Dispatchers.IO).launch {
             try {
                 val dao = AppDatabase.getInstance(appContext).findingDao()
-                dao.setFavorite(findingId, true)
-                dao.markAsRead(findingId, true)
+                val finding = dao.getFindingById(findingId)
+                if (finding != null) {
+                    dao.setFavoriteByListingId(finding.listingId, true)
+                    // Помечаем прочитанными все копии объявления, найденные разными радарами.
+                    dao.markAsReadByListingId(finding.listingId, true)
+                } else {
+                    dao.setFavorite(findingId, true)
+                    dao.markAsRead(findingId, true)
+                }
                 PersistentStorageManager.scheduleAutoBackup(appContext)
                 if (notifId != -1) {
                     val nm = appContext.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager

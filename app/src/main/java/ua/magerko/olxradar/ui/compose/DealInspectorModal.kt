@@ -150,12 +150,25 @@ fun DealInspectorModal(
         onOpenUrl(finding.url)
     }
 
-    ModalBottomSheet(
+    // Полноэкранный диалог вместо ModalBottomSheet: перетаскивание шита
+    // конфликтовало с прокруткой контента, и рамка «ездила» вверх при скролле вниз.
+    // Здесь рамка неподвижна — прокручивается только содержимое.
+    Dialog(
         onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = CyberneticModalSurface,
-        contentColor = CyberneticOnSurface,
-        dragHandle = {
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            color = CyberneticModalSurface,
+            contentColor = CyberneticOnSurface,
+            modifier = Modifier.fillMaxSize()
+        ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+        ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -170,13 +183,6 @@ fun DealInspectorModal(
                         .background(CyberneticOutlineVariant.copy(alpha = 0.6f))
                 )
             }
-        }
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .fillMaxHeight(0.92f)
-        ) {
             // Content scroll area
             Column(
                 modifier = Modifier
@@ -816,11 +822,11 @@ fun DealInspectorModal(
                                 Column(modifier = Modifier.weight(1f, fill = false)) {
                                     Text(
                                         text = when {
-                                            isAiRejected -> "Отклонено Groq Vision"
+                                            isAiRejected -> "Отклонено ИИ"
                                             isAiError -> "ИИ-анализ: Ошибка проверки API"
-                                            isAiAnalyzing -> "Groq Vision: Анализ лота..."
-                                            isAiQueued -> "Groq Vision: В очереди ИИ"
-                                            hasAiSuccess -> "Результат проверки Groq Vision"
+                                            isAiAnalyzing -> "ИИ: Анализ лота..."
+                                            isAiQueued -> "ИИ: В очереди"
+                                            hasAiSuccess -> "Результат проверки ИИ"
                                             else -> "Фильтр радара (Базовый)"
                                         },
                                         color = CyberneticOnSurface,
@@ -1233,7 +1239,7 @@ fun DealInspectorModal(
                                     )
                                 }
                                 Text(
-                                    text = "Groq Vision не смог проанализировать объявление (возможно, исчерпан лимит или обновляется модель). Объявление добавлено по базовому совпадению текста и цены.",
+                                    text = "ИИ не смог проанализировать объявление (возможно, исчерпан лимит или обновляется модель). Объявление добавлено по базовому совпадению текста и цены.",
                                     color = CyberneticOnSurfaceVariant,
                                     fontSize = 12.sp,
                                     lineHeight = 16.sp
@@ -1363,7 +1369,7 @@ fun DealInspectorModal(
                                     )
                                 }
                                 Text(
-                                    text = "Объявление отобрано поисковым радаром по ключевым словам, цене и локации. Глубокий визуальный анализ Groq Vision для этого лота не запускался.",
+                                    text = "Объявление отобрано поисковым радаром по ключевым словам, цене и локации. Глубокий визуальный анализ ИИ для этого лота не запускался.",
                                     color = CyberneticOnSurfaceVariant,
                                     fontSize = 12.sp,
                                     lineHeight = 16.sp
@@ -1677,6 +1683,7 @@ fun DealInspectorModal(
                     }
                 }
             }
+        }
         }
     }
 

@@ -75,7 +75,13 @@ data class Watch(
     // "week" - за неделю (до 7 дней)
     // "old" - старые / «висяки» (старше 7 дней)
     @ColumnInfo(name = "publication_age", defaultValue = "any")
-    val publicationAge: String = "any"
+    val publicationAge: String = "any",
+
+    // Свободные пожелания владельца к ИИ по этому радару: что именно нужно
+    // (модификция, комплектация, допустимые ремонты и т.п.). Учитываются
+    // Vision-моделью при оценке каждого объявления. Пусто = без пожеланий.
+    @ColumnInfo(name = "ai_wishes", defaultValue = "''")
+    val aiWishes: String = ""
 )
 
 @Entity(
@@ -248,6 +254,9 @@ data class WatchPrice(
     @ColumnInfo(name = "price") val price: Int,
     @ColumnInfo(name = "currency") val currency: String? = null
 )
+
+/** Максимум радаров в приложении (жёсткий лимит создания/импорта). */
+const val MAX_RADARS = 100
 
 /**
  * Категории поиска OLX.ua (проверено по API: offers?category_id=...).

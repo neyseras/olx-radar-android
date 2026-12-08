@@ -139,7 +139,7 @@ fun AiLiveStreamScreen(
                     }
                     Column {
                         Text(
-                            text = "ИИ-поток (Groq Vision)",
+                            text = "ИИ-поток",
                             color = CyberneticOnSurface,
                             fontSize = 17.sp,
                             fontWeight = FontWeight.Bold,

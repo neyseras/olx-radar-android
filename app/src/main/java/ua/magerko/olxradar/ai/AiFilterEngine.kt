@@ -29,11 +29,93 @@ class AiFilterEngine(
         const val AI_MAX_PROCESSING_TIMEOUT_MS = 30_000L // 30 секунд лимит на синхронный анализ (Failover & Circuit Breaker)
     }
 
-    private fun isAiConfigured(): Boolean {
+    fun isAiConfigured(): Boolean {
         if (!aiPreferences.isAiEnabled) return false
         return aiPreferences.apiKey.isNotBlank() ||
             groqClient.isPrimaryLocalUrl() ||
             aiPreferences.isBackupConfigured()
+    }
+
+    /** Сколько ИИ-агентов одновременно обрабатывают лоты (1..10). */
+    fun maxConcurrentRequests(): Int = aiPreferences.maxConcurrentRequests.coerceIn(1, 10)
+
+    /**
+     * Ключ в ИИ-кэше: запрос + пожелания владельца. Если пользователь меняет
+     * пожелания радара, старые кэшированные вердикты перестают подходить и
+     * лоты анализируются заново с актуальными пожеланиями.
+     */
+    internal fun cacheKeyFor(watch: Watch): String {
+        val wishes = watch.aiWishes.trim()
+        return if (wishes.isBlank()) {
+            watch.query.trim()
+        } else {
+            "${watch.query.trim()} ## ai_wishes: $wishes"
+        }
+    }
+
+    /**
+     * Возвращает готовый результат только из локального кэша (без сетевого запроса).
+     * null — если кэша нет или он не подходит под текущий поисковый запрос.
+     * Нужен сканеру, чтобы не блокировать опрос радаров ожиданием ИИ.
+     */
+    suspend fun evaluateCached(listing: Listing, watch: Watch): AiEvaluation? {
+        if (!isAiConfigured()) return null
+
+        val cached = try {
+            aiCacheDao?.getByListingId(listing.id)
+        } catch (e: Exception) {
+            Log.w(TAG, "Cache lookup error: ${e.message}")
+            null
+        } ?: return null
+
+        val parsed = AiAnalysisResult.fromJson(cached.resultJson) ?: return null
+        val cachedQuery = parsed.query
+        val queryMismatchForRejected = !parsed.isMatch && cachedQuery != null &&
+            !cachedQuery.equals(cacheKeyFor(watch), ignoreCase = true)
+        if (queryMismatchForRejected) return null
+
+        val statusLabel = when {
+            parsed.condition == "broken" || parsed.visibleDefects.isNotEmpty() -> AiStatus.NEEDS_REVIEW
+            !parsed.isMatch && parsed.confidence >= 75 -> AiStatus.REJECTED
+            else -> AiStatus.MATCH
+        }
+        val reasonText = parsed.reasons.firstOrNull()
+            ?: parsed.rejectReason
+            ?: (if (parsed.isMatch) "Подходит под условия поиска" else "Не подходит")
+        AiRuntime.recordCached(
+            listingId = listing.id,
+            title = listing.title,
+            url = listing.url,
+            photoUrl = listing.photoUrl ?: listing.photoUrls.firstOrNull(),
+            price = listing.price,
+            currency = listing.currency ?: "грн",
+            radarTitle = watch.title,
+            status = statusLabel,
+            confidence = parsed.confidence,
+            reasons = reasonText
+        )
+
+        val eval = evaluateResult(parsed)
+        val reasonsJoined = if (parsed.reasons.isNotEmpty()) {
+            parsed.reasons.joinToString("\n• ", prefix = "• ")
+        } else {
+            parsed.rejectReason ?: (if (parsed.isMatch) "Подходит под условия поиска" else "Не подходит под критерии")
+        }
+        AiRuntime.finish(eval.status, parsed.confidence, reasonsJoined)
+        AiThoughtLogger.log(
+            AiThoughtLog(
+                listingId = listing.id,
+                title = listing.title,
+                price = if (listing.price != null) "${listing.price} ${listing.currency ?: "грн"}" else "Договорная",
+                radarTitle = watch.title,
+                status = eval.status,
+                confidence = parsed.confidence,
+                reasons = reasonsJoined,
+                rawJson = parsed.toJsonString(),
+                thinking = parsed.thinking
+            )
+        )
+        return eval.copy(result = parsed)
     }
 
     suspend fun evaluateListing(listing: Listing, watch: Watch): AiEvaluation {
@@ -65,7 +147,7 @@ class AiFilterEngine(
         val parsedCached = cached?.let { AiAnalysisResult.fromJson(it.resultJson) }
         val cachedQuery = parsedCached?.query
         val queryMismatchForRejected = parsedCached != null && !parsedCached.isMatch && cachedQuery != null &&
-                !cachedQuery.equals(watch.query.trim(), ignoreCase = true)
+                !cachedQuery.equals(cacheKeyFor(watch), ignoreCase = true)
 
         val analysisResult: AiAnalysisResult
         if (parsedCached != null && !queryMismatchForRejected) {
@@ -114,7 +196,7 @@ class AiFilterEngine(
                     errorText = rawErr
                 )
             }
-            analysisResult = fresh.getOrThrow().copy(query = watch.query.trim())
+            analysisResult = fresh.getOrThrow().copy(query = cacheKeyFor(watch))
             try {
                 aiCacheDao?.insert(AiCacheEntry(listing.id, analysisResult.toJsonString()))
             } catch (e: Exception) {
@@ -199,6 +281,9 @@ class AiFilterEngine(
             )
         }
 
+        // Если тот же лот уже проверялся (например, другим радаром) — берём результат из кэша.
+        evaluateCached(listing, watch)?.let { return it }
+
         val fresh = runAnalysis(listing, watch)
         if (fresh.isFailure) {
             val errorMsg = fresh.exceptionOrNull()?.message ?: "AI direct failed"
@@ -224,7 +309,7 @@ class AiFilterEngine(
                 errorMessage = errorMsg
             )
         }
-        val analysisResult = fresh.getOrThrow().copy(query = watch.query.trim())
+        val analysisResult = fresh.getOrThrow().copy(query = cacheKeyFor(watch))
         try {
             aiCacheDao?.insert(AiCacheEntry(listing.id, analysisResult.toJsonString()))
         } catch (e: Exception) {
@@ -285,7 +370,7 @@ class AiFilterEngine(
         val fresh = runAnalysis(listing, watch)
         val eval = fresh.fold(
             onSuccess = { rawResult ->
-                val withQuery = rawResult.copy(query = watch.query.trim())
+                val withQuery = rawResult.copy(query = cacheKeyFor(watch))
                 val res = evaluateResult(withQuery).copy(result = withQuery)
                 val reasonsJoined = if (withQuery.reasons.isNotEmpty()) {
                     withQuery.reasons.joinToString("\n• ", prefix = "• ")
@@ -553,7 +638,7 @@ class AiFilterEngine(
                     radarTitle = watch.title,
                     status = AiStatus.ERROR,
                     confidence = null,
-                    reasons = "Ошибка запроса к Groq Vision API",
+                    reasons = "Ошибка запроса к ИИ-провайдеру",
                     rawJson = "",
                     error = errorMsg
                 )

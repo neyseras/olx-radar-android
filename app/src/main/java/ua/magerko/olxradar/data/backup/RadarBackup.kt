@@ -23,9 +23,9 @@ import ua.magerko.olxradar.ui.compose.ThemePreferences
 
 /**
  * Единый экспорт и импорт полного бэкапа:
- * - Радары (Watches)
+ * - Радары (Watches, включая пожелания владельца к ИИ)
  * - Настройки (Settings: AI, Telegram, интерфейс, фильтры, тихие часы)
- * - Избранное и находки (Findings)
+ * - Избранное и находки (Findings) — БЕЗ архива (rejected) и без очереди ИИ (queued)
  * - Чёрный список продавцов (SellerBlacklist)
  * - История динамики цен (PriceHistory)
  *
@@ -47,6 +47,16 @@ object RadarBackup {
     private const val FORMAT_V1 = 1
     private const val FORMAT_V2 = 2
     private const val FORMAT_V3 = 3
+
+    /**
+     * Архив (rejected) и очередь ИИ (queued) никогда не попадают в бэкап и не
+     * восстанавливаются из него: архив — отбраковка, очередь — временное состояние.
+     */
+    internal fun Finding.isExcludedFromBackup(): Boolean =
+        aiStatus == "rejected" || aiStatus == "queued"
+
+    internal fun List<Finding>.excludingArchiveAndQueue(): List<Finding> =
+        filterNot { it.isExcludedFromBackup() }
 
     /**
      * Генерирует уникальное имя файла бэкапа с датой и временем до миллисекунд:
@@ -163,9 +173,9 @@ object RadarBackup {
             sb.append(o.toString()).append("\n")
         }
 
-        // 5. Findings
+        // 5. Findings (архив и очередь в бэкап не попадают)
         if (includeFindings && findings.isNotEmpty()) {
-            val prioritized = findings.sortedWith(
+            val prioritized = findings.excludingArchiveAndQueue().sortedWith(
                 compareByDescending<Finding> { it.isFavorite }
                     .thenByDescending { it.foundAt }
             ).take(300)
@@ -272,6 +282,7 @@ object RadarBackup {
         put("owner_type", w.ownerType ?: "any")
         put("state", w.state ?: "any")
         put("stop_words", w.stopWords)
+        put("ai_wishes", w.aiWishes)
         put("must_words", w.mustWords)
         put("must_words_mode", w.mustWordsMode)
         put("publication_age", w.publicationAge)
@@ -321,7 +332,7 @@ object RadarBackup {
 
     private fun findingsToJsonArray(findings: List<Finding>): JSONArray {
         val arr = JSONArray()
-        val prioritized = findings.sortedWith(
+        val prioritized = findings.excludingArchiveAndQueue().sortedWith(
             compareByDescending<Finding> { it.isFavorite }
                 .thenByDescending { it.foundAt }
         ).take(300)
@@ -407,7 +418,7 @@ object RadarBackup {
             format = format,
             exportedAt = exportedAt,
             watches = watches.filter { it.query.isNotBlank() },
-            findings = findings.filter { it.listingId > 0L && it.title.isNotBlank() },
+            findings = findings.filter { it.listingId > 0L && it.title.isNotBlank() && !it.isExcludedFromBackup() },
             settingsJson = settings,
             blockedSellers = blockedSellers,
             priceHistory = priceHistory
@@ -462,7 +473,7 @@ object RadarBackup {
             format = format,
             exportedAt = exportedAt,
             watches = watches.filter { it.query.isNotBlank() },
-            findings = findings.filter { it.listingId > 0L && it.title.isNotBlank() },
+            findings = findings.filter { it.listingId > 0L && it.title.isNotBlank() && !it.isExcludedFromBackup() },
             settingsJson = settingsJson,
             blockedSellers = blockedSellers,
             priceHistory = priceHistory
@@ -486,6 +497,7 @@ object RadarBackup {
                 ownerType = o.optString("owner_type", "any").takeIf { it.isNotBlank() && it != "any" },
                 state = o.optString("state", "any").takeIf { it.isNotBlank() && it != "any" },
                 stopWords = o.optString("stop_words", ""),
+                aiWishes = o.optString("ai_wishes", ""),
                 mustWords = o.optString("must_words", ""),
                 mustWordsMode = o.optString("must_words_mode", "any").ifBlank { "any" },
                 publicationAge = o.optString("publication_age", "any").ifBlank { "any" },

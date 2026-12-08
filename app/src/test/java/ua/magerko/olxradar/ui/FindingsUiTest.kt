@@ -94,4 +94,45 @@ class FindingsUiTest {
         assertEquals("Test Finding", fetched?.title)
         assertEquals("Test description", fetched?.description)
     }
+
+    @Test
+    fun testDedupeByListing_keepsOneCardPerListing() {
+        val template = Finding(
+            watchId = 1L,
+            listingId = 777L,
+            title = "Old copy",
+            description = "",
+            price = 1000,
+            currency = "UAH",
+            cityName = "Kyiv",
+            url = "https://olx.ua/777",
+            photoUrl = null,
+            reason = "new",
+            createdAt = 1000L,
+            foundAt = 1000L
+        )
+        val fresh = template.copy(watchId = 2L, title = "Fresh copy", foundAt = 2000L)
+        val favoriteOld = template.copy(watchId = 3L, title = "Favorite copy", isFavorite = true)
+
+        val deduped = viewModel.dedupeByListing(listOf(fresh, template, favoriteOld))
+
+        assertEquals(1, deduped.size)
+        assertEquals(777L, deduped[0].listingId)
+        // Избранная копия важнее более свежей, чтобы не потерять отметку пользователя.
+        assertEquals("Favorite copy", deduped[0].title)
+
+        val noFavorite = viewModel.dedupeByListing(listOf(template, fresh))
+        assertEquals(1, noFavorite.size)
+        assertEquals("Fresh copy", noFavorite[0].title)
+    }
+
+    @Test
+    fun testFormatCount99Plus_collapsesLargeCounts() {
+        assertEquals("0", ua.magerko.olxradar.ui.compose.formatCount99Plus(0))
+        assertEquals("42", ua.magerko.olxradar.ui.compose.formatCount99Plus(42))
+        assertEquals("99", ua.magerko.olxradar.ui.compose.formatCount99Plus(99))
+        assertEquals("99+", ua.magerko.olxradar.ui.compose.formatCount99Plus(100))
+        assertEquals("99+", ua.magerko.olxradar.ui.compose.formatCount99Plus(150))
+        assertEquals("99+", ua.magerko.olxradar.ui.compose.formatCount99Plus(10_000))
+    }
 }

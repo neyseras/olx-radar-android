@@ -86,6 +86,7 @@ fun StatusAiSettingsScreen(
 
     val appSettings by statusViewModel.appSettings.collectAsState()
     val radarStatus by statusViewModel.radarStatus.collectAsState()
+    val webServerState by statusViewModel.webServerState.collectAsState()
     val watches by statusViewModel.watches.collectAsState()
     val currentInterval by statusViewModel.currentInterval.collectAsState()
 
@@ -397,6 +398,14 @@ fun StatusAiSettingsScreen(
                             Toast.makeText(context, "Архив отклонённых очищен", Toast.LENGTH_SHORT).show()
                         },
                         onClearAllFindings = { showClearAllDialog = true }
+                    )
+                }
+
+                item(key = "webserver") {
+                    WebServerAccessCard(
+                        state = webServerState,
+                        onToggle = { enabled -> statusViewModel.setWebServerEnabled(enabled) },
+                        onRegenerateToken = { statusViewModel.regenerateWebServerToken() }
                     )
                 }
             }
@@ -1303,6 +1312,92 @@ private fun NotificationsAndQuietHoursCard(
 }
 
 @Composable
+private fun WebServerAccessCard(
+    state: ua.magerko.olxradar.service.WebServerState,
+    onToggle: (Boolean) -> Unit,
+    onRegenerateToken: () -> Unit
+) {
+    val context = LocalContext.current
+    RadarSurfaceCard(shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text(
+                text = "ВЕБ-ДОСТУП С ПК",
+                color = CyberneticPrimary,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 0.6.sp
+            )
+            Text(
+                text = "Встроенный сервер на телефоне: с компьютера в той же Wi-Fi сети можно открыть интерфейс приложения — ленту, архив, радары (включая пожелания к ИИ) и управление монитором.",
+                color = CyberneticOnSurfaceVariant,
+                fontSize = 11.sp,
+                lineHeight = 16.sp
+            )
+
+            RuleToggleItem(
+                title = "Запустить веб-сервер",
+                description = "Показывает ссылку и код доступа ниже; приложение должно оставаться запущенным",
+                checked = state.isRunning,
+                onCheckedChange = onToggle
+            )
+
+            if (state.isRunning) {
+                val url = state.url ?: ""
+                val token = state.token ?: ""
+                HorizontalDivider(color = CyberneticCardBorderSoft, thickness = 1.dp)
+                Text(
+                    text = url,
+                    color = CyberneticPrimary,
+                    fontSize = 14.sp,
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.Bold
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "Код: $token",
+                        color = CyberneticOnSurface,
+                        fontSize = 13.sp,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Bold
+                    )
+                    TextButton(onClick = {
+                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                        cm.setPrimaryClip(android.content.ClipData.newPlainText("radar_web_url", "$url\nКод доступа: $token"))
+                        Toast.makeText(context, "Ссылка и код скопированы", Toast.LENGTH_SHORT).show()
+                    }) {
+                        Text("Копировать", color = CyberneticPrimary, fontSize = 11.sp)
+                    }
+                    TextButton(onClick = {
+                        onRegenerateToken()
+                        Toast.makeText(context, "Сгенерирован новый код доступа", Toast.LENGTH_SHORT).show()
+                    }) {
+                        Text("Новый код", color = CyberneticPrimary, fontSize = 11.sp)
+                    }
+                }
+                Text(
+                    text = "Откройте ссылку в браузере на ПК и введите код при первом запросе. Старый код перестанет работать после обновления.",
+                    color = CyberneticOnSurfaceVariant,
+                    fontSize = 10.sp,
+                    lineHeight = 14.sp
+                )
+            } else if (!state.error.isNullOrBlank()) {
+                Text(
+                    text = "Ошибка запуска: ${state.error}",
+                    color = CyberneticError,
+                    fontSize = 11.sp
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun StorageAndUninstallBackupCard(
     context: Context,
     appSettings: AppPreferences.Snapshot,
@@ -1366,7 +1461,7 @@ private fun StorageAndUninstallBackupCard(
 
             RuleToggleItem(
                 title = "Сохранять избранное и находки",
-                description = "Включает до 300 последних и избранных лотов в резервную копию",
+                description = "Включает до 300 последних и избранных лотов в резервную копию (архив и очередь ИИ не сохраняются)",
                 checked = appSettings.backupIncludeFindings,
                 onCheckedChange = {
                     AppPreferences.setBackupIncludeFindings(context, it)
@@ -1989,9 +2084,9 @@ private fun AiSettingsCard(
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text("Потоки ИИ", color = CyberneticOnSurfaceVariant, fontSize = 11.sp)
+                        Text("Потоки ИИ (1–10)", color = CyberneticOnSurfaceVariant, fontSize = 11.sp)
                         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            listOf(1, 2, 3).forEach { c ->
+                            (1..10).forEach { c ->
                                 val isSel = aiMaxConcurrent == c
                                 Surface(
                                     onClick = { onSelectMaxConcurrent(c) },

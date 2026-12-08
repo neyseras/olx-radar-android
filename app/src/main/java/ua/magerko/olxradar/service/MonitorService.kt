@@ -94,6 +94,7 @@ class MonitorService : Service() {
     private lateinit var aiFilterEngine: ua.magerko.olxradar.ai.AiFilterEngine
 
     private val nextRunMap = ConcurrentHashMap<Long, Long>()
+    private val lastPolledAtMap = ConcurrentHashMap<Long, Long>()
     private val consecutiveErrorsMap = ConcurrentHashMap<Long, Int>()
     private val lastErrorAlertMap = ConcurrentHashMap<Long, Long>()
 
@@ -204,31 +205,30 @@ class MonitorService : Service() {
                 // Clean up stale watches from scheduling maps
                 val activeIds = activeWatches.map { it.id }.toSet()
                 nextRunMap.keys.retainAll(activeIds)
+                lastPolledAtMap.keys.retainAll(activeIds)
                 consecutiveErrorsMap.keys.retainAll(activeIds)
                 lastErrorAlertMap.keys.retainAll(activeIds)
 
-                // Initialize next run time for new watches with stagger to prevent simultaneous burst calls
-                var staggerMs = 0L
+                // Новые радары готовы к опросу сразу — темп задаёт пауза между запросами.
                 for (w in activeWatches) {
                     if (!nextRunMap.containsKey(w.id)) {
-                        nextRunMap[w.id] = now + staggerMs
-                        staggerMs += 4000L
+                        nextRunMap[w.id] = now
                     }
                 }
 
-                // B8: Select the watch with the earliest nextRunAt
-                val dueWatch = activeWatches.minByOrNull { nextRunMap[it.id] ?: now }
-                if (dueWatch == null) {
-                    delay(1000)
+                // Честное планирование: среди готовых радаров выбираем тот, что опрашивался
+                // давнее всех. Так ранние радары не «забивают» остальные при большом их числе.
+                val dueWatches = activeWatches.filter { (nextRunMap[it.id] ?: now) <= now }
+                if (dueWatches.isEmpty()) {
+                    val nextDue = activeWatches.minOfOrNull { nextRunMap[it.id] ?: now } ?: now
+                    delay((nextDue - now).coerceIn(200L, 2000L))
                     continue
                 }
-
-                val dueTime = nextRunMap[dueWatch.id] ?: now
-                if (dueTime > now) {
-                    val waitMs = (dueTime - now).coerceAtMost(2000L)
-                    delay(waitMs)
-                    continue
-                }
+                val dueWatch = dueWatches.minWithOrNull(
+                    compareBy<Watch> { lastPolledAtMap[it.id] ?: 0L }
+                        .thenBy { nextRunMap[it.id] ?: 0L }
+                        .thenBy { it.id }
+                ) ?: continue
 
                 if (RadarState.status.value.isPaused) continue
 
@@ -236,11 +236,14 @@ class MonitorService : Service() {
                 val currentWatch = db.watchDao().getWatchById(dueWatch.id)
                 if (currentWatch == null || !currentWatch.isActive) {
                     nextRunMap.remove(dueWatch.id)
+                    lastPolledAtMap.remove(dueWatch.id)
                     continue
                 }
 
+                lastPolledAtMap[dueWatch.id] = now
+
                 // Poll this due watch
-                pollWatch(currentWatch, globalIntervalSec, activeWatches.size)
+                pollWatch(currentWatch, globalIntervalSec)
 
                 if (RadarState.status.value.isPaused) continue
 
@@ -255,7 +258,7 @@ class MonitorService : Service() {
         }
     }
 
-    private suspend fun pollWatch(watch: Watch, globalIntervalSec: Int, activeWatchesCount: Int = 1) {
+    private suspend fun pollWatch(watch: Watch, globalIntervalSec: Int) {
         if (RadarState.status.value.isPaused) return
         val now = System.currentTimeMillis()
         try {
@@ -444,9 +447,25 @@ class MonitorService : Service() {
                             else -> "pushup"
                         }
 
-                        // Multi-stage filtering: evaluate with AI filter engine
-                        val aiEval = aiFilterEngine.evaluateListing(listing, effectiveWatch)
-                        kotlinx.coroutines.delay(500)
+                        // Не блокируем опрос радаров ожиданием нейросети:
+                        // 1) готовый результат берём из локального кэша;
+                        // 2) иначе сохраняем лот как QUEUED и отдаём в фоновую очередь ИИ,
+                        //    которая сразу уведомит после проверки.
+                        val aiEval: ua.magerko.olxradar.ai.AiEvaluation = when {
+                            !aiFilterEngine.isAiConfigured() -> ua.magerko.olxradar.ai.AiEvaluation(
+                                status = ua.magerko.olxradar.ai.AiStatus.SKIPPED,
+                                shouldNotify = true,
+                                shouldSaveFinding = true,
+                                result = null
+                            )
+                            else -> aiFilterEngine.evaluateCached(listing, effectiveWatch)
+                                ?: ua.magerko.olxradar.ai.AiEvaluation(
+                                    status = ua.magerko.olxradar.ai.AiStatus.QUEUED,
+                                    shouldNotify = false,
+                                    shouldSaveFinding = true,
+                                    result = null
+                                )
+                        }
 
                         // Mark seen and update last price/currency/pushed_at
                         db.seenItemDao().markSeenAndPrune(
@@ -547,6 +566,22 @@ class MonitorService : Service() {
                             }
                             savedAnyNew = true
 
+                            if (aiEval.status == ua.magerko.olxradar.ai.AiStatus.QUEUED) {
+                                // Лот уже сохранён как QUEUED — отдаём его фоновому воркеру ИИ.
+                                ua.magerko.olxradar.ai.AiRuntime.markQueued(
+                                    listingId = listing.id,
+                                    title = listing.title,
+                                    url = listing.url,
+                                    photoUrl = listing.photoUrl ?: listing.photoUrls.firstOrNull(),
+                                    price = listing.price,
+                                    currency = listing.currency ?: "грн",
+                                    radarTitle = effectiveWatch.title,
+                                    photosTotal = (listing.photoUrls.takeIf { it.isNotEmpty() } ?: listOfNotNull(listing.photoUrl)).size,
+                                    reasons = "В очереди на ИИ-анализ"
+                                )
+                                ua.magerko.olxradar.ai.AiQueueManager.enqueue(listing, effectiveWatch)
+                            }
+
                             val shouldNotify = if (aiEval.status == ua.magerko.olxradar.ai.AiStatus.REJECTED) {
                                 aiPreferences.isNotifyRejected
                             } else if (isPriceDrop && !appSnap.notifPriceDrops) {
@@ -578,9 +613,11 @@ class MonitorService : Service() {
                 updateNotification(getString(R.string.service_status_updated, updatedTimeStr))
             }
 
-            // Scale safe interval based on total active radars to protect from CloudFront throttling (each radar >= activeCount * 7s)
+            // От троттлинга CloudFront защищает пауза между запросами в основном цикле.
+            // Не завышаем интервал каждого радара пропорционально их количеству: иначе при
+            // нескольких радарах свежие лоты появляются с задержкой в десятки минут.
             val baseIntervalSec = watch.intervalSecOverride ?: globalIntervalSec
-            val minSafeIntervalSec = (activeWatchesCount * 7).coerceAtLeast(20)
+            val minSafeIntervalSec = 20
             val effectiveIntervalSec = baseIntervalSec.coerceAtLeast(minSafeIntervalSec)
             val jitter = 1.0 + Random.nextDouble(-0.08, 0.08)
             val nextIntervalMs = (effectiveIntervalSec * 1000L * jitter).toLong().coerceAtLeast(5000L)

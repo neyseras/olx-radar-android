@@ -31,7 +31,7 @@
         <item name="android:navigationBarColor">@color/surface_container_low</item>
         <item name="android:windowBackground">@color/background</item>
         <item name="android:windowLightStatusBar">false</item>
-        <item name="android:windowLightNavigationBar">false</item>
+        <item name="android:windowLightNavigationBar" tools:targetApi="27">false</item>
 
         <!-- Component Styles -->
         <item name="bottomSheetDialogTheme">@style/Theme.OlxRadar.BottomSheetDialog</item>

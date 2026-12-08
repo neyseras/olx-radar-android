@@ -18,6 +18,7 @@ import ua.magerko.olxradar.data.model.Watch
 import ua.magerko.olxradar.data.prefs.AppPreferences
 import ua.magerko.olxradar.service.MonitorService
 import ua.magerko.olxradar.service.RadarState
+import ua.magerko.olxradar.service.RadarWebServer
 import ua.magerko.olxradar.service.ServiceStatus
 import ua.magerko.olxradar.util.AppLog
 
@@ -35,6 +36,21 @@ class StatusViewModel(
 
     val appSettings: StateFlow<AppPreferences.Snapshot> = AppPreferences.state
     val radarStatus: StateFlow<ServiceStatus> = RadarState.status
+
+    /** Состояние встроенного веб-сервера для ПК (http://IP телефона:8080). */
+    val webServerState: StateFlow<ua.magerko.olxradar.service.WebServerState> = RadarWebServer.state
+
+    fun setWebServerEnabled(enabled: Boolean) {
+        val app = getApplication<Application>()
+        if (enabled) {
+            RadarWebServer.start(app)
+        } else {
+            RadarWebServer.stop(app)
+        }
+    }
+
+    fun regenerateWebServerToken(): String =
+        RadarWebServer.regenerateToken(getApplication())
 
     val watches: StateFlow<List<Watch>> = watchDao.getAllWatchesFlow()
         .flowOn(Dispatchers.IO)
@@ -203,8 +219,10 @@ class StatusViewModel(
     }
 
     fun setMaxConcurrent(limit: Int) {
-        aiPreferences.maxConcurrentRequests = limit
-        aiMaxConcurrent.value = limit
+        val clamped = limit.coerceIn(1, 10)
+        aiPreferences.maxConcurrentRequests = clamped
+        aiMaxConcurrent.value = clamped
+        ua.magerko.olxradar.ai.AiQueueManager.applyConcurrency()
         scheduleBackup()
     }
 

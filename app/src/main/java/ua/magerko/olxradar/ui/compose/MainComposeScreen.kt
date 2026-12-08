@@ -94,6 +94,9 @@ fun MainComposeScreen(
     val watchesLoaded by findingsViewModel.watchesLoaded.collectAsState()
     val selectedWatchId by findingsViewModel.selectedWatchIdState.collectAsState()
     val unreadCount by findingsViewModel.unreadCount.collectAsState()
+    val activeCount by findingsViewModel.activeCount.collectAsState()
+    val queuedCount by findingsViewModel.queuedCount.collectAsState()
+    val rejectedCount by findingsViewModel.rejectedCount.collectAsState()
     val marketPricesByWatch by findingsViewModel.marketPricesByWatch.collectAsState()
     val sortMode by findingsViewModel.sortModeState.collectAsState()
     val searchQuery by findingsViewModel.searchQueryState.collectAsState()
@@ -392,6 +395,10 @@ fun MainComposeScreen(
                                                     onDeleteFinding = { findingsViewModel.deleteFinding(it) },
                                                     onRestoreFinding = { findingsViewModel.restoreFinding(it) },
                                                     unreadCount = unreadCount,
+                                                    matchesTotalCount = activeCount,
+                                                    queuedTotalCount = queuedCount,
+                                                    rejectedTotalCount = rejectedCount,
+                                                    onClearArchive = { findingsViewModel.clearRejectedFindings() },
                                                     onMarkAllRead = { findingsViewModel.markAllAsRead() },
                                                     onNavigateToSettings = { selectTab(NavigationTab.SETTINGS) },
                                                     marketPricesByWatch = marketPricesByWatch
@@ -585,7 +592,7 @@ private fun ModernFloatingBottomBar(
                                         modifier = Modifier.offset(x = (-4).dp, y = 2.dp)
                                     ) {
                                         Text(
-                                            text = if (unreadCount > 99) "99+" else "$unreadCount",
+                                            text = formatCount99Plus(unreadCount),
                                             fontSize = 9.sp,
                                             fontWeight = FontWeight.Bold
                                         )
@@ -662,7 +669,7 @@ private fun TabletNavigationRail(
                         badge = {
                             if (tab == NavigationTab.FINDINGS && unreadCount > 0) {
                                 Badge(containerColor = CyberneticPrimary, contentColor = CyberneticOnPrimary) {
-                                    Text(if (unreadCount > 99) "99+" else "$unreadCount")
+                                    Text(formatCount99Plus(unreadCount))
                                 }
                             } else if (tab == NavigationTab.AI_LIVE && aiIsBusy) {
                                 Badge(containerColor = CyberneticSecondary) {}

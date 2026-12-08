@@ -378,4 +378,73 @@ class SearchAndBackupTest {
         assertEquals(1, parsedArray.watches.size)
         assertEquals("Dyson", parsedArray.watches[0].title)
     }
+
+    private fun backupFinding(listingId: Long, title: String, aiStatus: String?) = Finding(
+        watchId = 1L,
+        listingId = listingId,
+        title = title,
+        description = "",
+        price = 1000,
+        currency = "UAH",
+        cityName = "Київ",
+        url = "https://www.olx.ua/d/$listingId",
+        photoUrl = null,
+        reason = "new",
+        createdAt = 1000L,
+        foundAt = 1000L,
+        aiStatus = aiStatus
+    )
+
+    @Test
+    fun testBackupExport_excludesArchiveAndQueue_andKeepsAiWishes() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val watch = Watch(
+            title = "iPhone 13 Pro",
+            query = "iphone 13 pro",
+            aiWishes = "нужен именно Pro, родной аккумулятор без замен"
+        )
+        val findings = listOf(
+            backupFinding(1L, "Подходящий лот", "match"),
+            backupFinding(2L, "Архивный лот", "rejected"),
+            backupFinding(3L, "Лот в очереди", "queued"),
+            backupFinding(4L, "Без статуса ИИ", null)
+        )
+
+        val json = RadarBackup.toFullBackupJson(
+            context = context,
+            watches = listOf(watch),
+            findings = findings
+        )
+        val parsed = RadarBackup.parseFullBackup(json)
+
+        assertEquals("Пожелания должны сохраняться в бэкап", "нужен именно Pro, родной аккумулятор без замен", parsed.watches[0].aiWishes)
+        assertEquals("Архив и очередь не должны попадать в бэкап", 2, parsed.findings.size)
+        assertTrue(parsed.findings.none { it.aiStatus == "rejected" || it.aiStatus == "queued" })
+        assertFalse(json.contains("Архивный лот"))
+        assertFalse(json.contains("Лот в очереди"))
+    }
+
+    @Test
+    fun testBackupImport_skipsLegacyArchiveFindings_andParsesAiWishes() {
+        val legacyJson = """
+            {
+              "app": "OLX Radar",
+              "format": 3,
+              "radars": [
+                { "title": "PS5", "query": "ps5", "ai_wishes": "только дисковая версия, без цифровых" }
+              ],
+              "findings": [
+                { "watch_id": 1, "listing_id": 10, "title": "Хороший лот", "price": 15000, "currency": "UAH", "city_name": "Київ", "url": "https://www.olx.ua/d/10", "reason": "new", "created_at": 1000, "found_at": 1000, "ai_status": "match" },
+                { "watch_id": 1, "listing_id": 11, "title": "Старый архив", "price": 100, "currency": "UAH", "city_name": "Київ", "url": "https://www.olx.ua/d/11", "reason": "new", "created_at": 1000, "found_at": 1000, "ai_status": "rejected" }
+              ]
+            }
+        """.trimIndent()
+
+        val parsed = RadarBackup.parseFullBackup(legacyJson)
+
+        assertEquals(1, parsed.watches.size)
+        assertEquals("только дисковая версия, без цифровых", parsed.watches[0].aiWishes)
+        assertEquals("Архив из старого бэкапа не должен восстанавливаться", 1, parsed.findings.size)
+        assertEquals(10L, parsed.findings[0].listingId)
+    }
 }

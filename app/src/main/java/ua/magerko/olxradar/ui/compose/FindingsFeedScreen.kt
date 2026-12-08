@@ -41,6 +41,13 @@ import ua.magerko.olxradar.ui.FindingsFeedTab
 import ua.magerko.olxradar.ui.FindingsSortMode
 import ua.magerko.olxradar.ui.QuickFeedFilter
 
+/**
+ * Счётчик для вкладок и бейджей: больше 99 показываем как «99+»,
+ * чтобы длинные числа не ломали компактные пилюли ленты.
+ */
+internal fun formatCount99Plus(count: Int): String =
+    if (count > 99) "99+" else count.toString()
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun FindingsFeedScreen(
@@ -72,7 +79,12 @@ fun FindingsFeedScreen(
     onSetQuickFilter: ((QuickFeedFilter) -> Unit)? = null,
     onRestoreFinding: ((Finding) -> Unit)? = null,
     unreadCount: Int = 0,
-    onMarkAllRead: (() -> Unit)? = null
+    onMarkAllRead: (() -> Unit)? = null,
+    /** Истинные итоги из БД (без лимита показа); null — считаем по загруженным спискам. */
+    matchesTotalCount: Int? = null,
+    queuedTotalCount: Int? = null,
+    rejectedTotalCount: Int? = null,
+    onClearArchive: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -86,6 +98,11 @@ fun FindingsFeedScreen(
 
     var isSearchExpanded by remember { mutableStateOf(searchQuery.isNotBlank()) }
     var showSortMenu by remember { mutableStateOf(false) }
+    var showClearArchiveDialog by remember { mutableStateOf(false) }
+
+    val totalMatches = matchesTotalCount ?: findings.size
+    val totalQueued = queuedTotalCount ?: queuedFindings.size
+    val totalRejected = rejectedTotalCount ?: rejectedFindings.size
 
     // Общий таймер для относительного времени (1 раз в 30с вместо вызова на каждый кадр скролла)
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -224,9 +241,9 @@ fun FindingsFeedScreen(
 
                             Text(
                                 text = when (effectiveTab) {
-                                    FindingsFeedTab.MATCHES -> "Подходящих: ${findings.size}"
-                                    FindingsFeedTab.QUEUED -> "Очередь: ${queuedFindings.size}"
-                                    FindingsFeedTab.REJECTED -> "В архиве: ${rejectedFindings.size}"
+                                    FindingsFeedTab.MATCHES -> "Подходящих: ${formatCount99Plus(totalMatches)}"
+                                    FindingsFeedTab.QUEUED -> "Очередь: ${formatCount99Plus(totalQueued)}"
+                                    FindingsFeedTab.REJECTED -> "В архиве: ${formatCount99Plus(totalRejected)}"
                                 },
                                 color = CyberneticOnSurfaceVariant,
                                 fontSize = 11.sp,
@@ -329,6 +346,21 @@ fun FindingsFeedScreen(
                         }
                     }
 
+                    if (onClearArchive != null && effectiveTab == FindingsFeedTab.REJECTED) {
+                        IconButton(
+                            onClick = { showClearArchiveDialog = true },
+                            enabled = rejectedFindings.isNotEmpty(),
+                            modifier = Modifier.size(34.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.DeleteSweep,
+                                contentDescription = "Очистить весь архив",
+                                tint = if (rejectedFindings.isNotEmpty()) CyberneticError else CyberneticOutline,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+
                     IconButton(
                         onClick = onNavigateToSettings,
                         modifier = Modifier.size(34.dp)
@@ -417,7 +449,7 @@ fun FindingsFeedScreen(
             ) {
                 ModernFeedTabPill(
                     title = "Подходящие",
-                    count = findings.size,
+                    count = totalMatches,
                     isSelected = effectiveTab == FindingsFeedTab.MATCHES,
                     activeColor = CyberneticPrimary,
                     modifier = Modifier.weight(1f),
@@ -426,7 +458,7 @@ fun FindingsFeedScreen(
 
                 ModernFeedTabPill(
                     title = "Очередь",
-                    count = queuedFindings.size,
+                    count = totalQueued,
                     isSelected = effectiveTab == FindingsFeedTab.QUEUED,
                     activeColor = CyberneticTertiary,
                     modifier = Modifier.weight(1f),
@@ -435,13 +467,22 @@ fun FindingsFeedScreen(
 
                 ModernFeedTabPill(
                     title = "Архив",
-                    count = rejectedFindings.size,
+                    count = totalRejected,
                     isSelected = effectiveTab == FindingsFeedTab.REJECTED,
                     activeColor = CyberneticError,
                     modifier = Modifier.weight(1f),
                     onClick = { selectTabHandler(FindingsFeedTab.REJECTED) }
                 )
             }
+        }
+
+        if (effectiveTab == FindingsFeedTab.REJECTED && totalRejected > rejectedFindings.size) {
+            Text(
+                text = "Показаны последние ${rejectedFindings.size} из $totalRejected · архив не попадает в бэкап",
+                color = CyberneticOnSurfaceVariant,
+                fontSize = 10.sp,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp)
+            )
         }
 
         // QUICK FILTERS + RADAR FILTER CHIPS
@@ -856,6 +897,38 @@ fun FindingsFeedScreen(
                 .align(Alignment.BottomCenter)
                 .padding(horizontal = 16.dp, vertical = 10.dp)
         )
+
+        if (showClearArchiveDialog) {
+            AlertDialog(
+                onDismissRequest = { showClearArchiveDialog = false },
+                containerColor = CyberneticModalSurface,
+                title = { Text("Очистить весь архив?", color = CyberneticOnSurface, fontWeight = FontWeight.Bold) },
+                text = {
+                    Text(
+                        "Будут удалены все отклонённые объявления (в архиве: $totalRejected). Подходящие находки и очередь это не затронет. Действие нельзя отменить.",
+                        color = CyberneticOnSurfaceVariant,
+                        fontSize = 13.sp
+                    )
+                },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            onClearArchive?.invoke()
+                            showClearArchiveDialog = false
+                            Toast.makeText(context, "Архив очищен", Toast.LENGTH_SHORT).show()
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = CyberneticError, contentColor = CyberneticOnError)
+                    ) {
+                        Text("Удалить всё", fontWeight = FontWeight.Bold)
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showClearArchiveDialog = false }) {
+                        Text("Отмена", color = CyberneticOnSurfaceVariant)
+                    }
+                }
+            )
+        }
     }
 }
 
@@ -898,7 +971,7 @@ private fun ModernFeedTabPill(
                 color = if (isSelected) activeColor.copy(alpha = 0.18f) else CyberneticSurfaceContainerHighest.copy(alpha = 0.7f)
             ) {
                 Text(
-                    text = "$count",
+                    text = formatCount99Plus(count),
                     color = if (isSelected) activeColor else CyberneticOnSurfaceVariant,
                     fontSize = 10.sp,
                     fontFamily = FontFamily.Monospace,

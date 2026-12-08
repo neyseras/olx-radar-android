@@ -12,6 +12,7 @@ import ua.magerko.olxradar.data.local.AppDatabase
 import ua.magerko.olxradar.data.prefs.AppPreferences
 import ua.magerko.olxradar.service.MonitorWatchdogWorker
 import ua.magerko.olxradar.service.NotificationHelper
+import ua.magerko.olxradar.service.RadarWebServer
 import ua.magerko.olxradar.ui.compose.applyThemeMode
 import ua.magerko.olxradar.ui.compose.ThemePreferences
 import ua.magerko.olxradar.util.AppLog
@@ -49,6 +50,8 @@ class OlxRadarApp : Application(), ImageLoaderFactory, Configuration.Provider {
         if (AppPreferences.state.value.watchdogEnabled) {
             MonitorWatchdogWorker.schedule(this)
         }
+        // Веб-интерфейс для ПК: автозапуск, если пользователь его включил в настройках
+        RadarWebServer.startIfEnabled(this)
     }
 
     /**

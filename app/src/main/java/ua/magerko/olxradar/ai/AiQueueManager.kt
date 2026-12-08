@@ -16,9 +16,13 @@ import ua.magerko.olxradar.service.TelegramNotifier
 import ua.magerko.olxradar.util.AppLog
 
 /**
- * Менеджер очереди отложенных ИИ-запросов.
- * Сюда попадают лоты при таймауте (> 30 сек) И при ошибках ИИ API (402, 429, 5xx, сеть),
+ * Менеджер фоновой очереди ИИ-анализа.
+ * Сюда сразу попадают свежие лоты (чтобы опрос радаров не блокировался сетью ИИ),
+ * а также лоты при таймауте (> 30 сек) и ошибках ИИ API (402, 429, 5xx, сеть),
  * чтобы находки не попадали в «Подходящие» без проверки нейросетью.
+ *
+ * Очередь приоритетная: сначала обрабатываются самые свежие объявления (по createdAt),
+ * поэтому новый лот не ждёт в конце накопившегося бэклога.
  */
 object AiQueueManager {
 
@@ -42,9 +46,14 @@ object AiQueueManager {
         val attempt: Int = 0
     )
 
-    private val tasksChannel = Channel<QueuedTask>(Channel.UNLIMITED)
+    private val taskQueueLock = Any()
+    private val taskQueue = java.util.PriorityQueue<QueuedTask>(
+        compareByDescending<QueuedTask> { it.listing.createdAt }
+            .thenByDescending { it.enqueuedAtMs }
+    )
+    private val taskSignal = Channel<Unit>(Channel.CONFLATED)
     private val activeJobMutex = Mutex()
-    private var isWorkerRunning = false
+    private var activeWorkerCount = 0
 
     private val cancelledListingIds = java.util.Collections.synchronizedSet(mutableSetOf<Long>())
     private val enqueuedListingIds = java.util.Collections.synchronizedSet(mutableSetOf<Long>())
@@ -66,6 +75,7 @@ object AiQueueManager {
     fun cancelAll() {
         cancelledListingIds.clear()
         enqueuedListingIds.clear()
+        synchronized(taskQueueLock) { taskQueue.clear() }
         AiRuntime.clearQueue()
     }
 
@@ -95,7 +105,8 @@ object AiQueueManager {
         }
         cancelledListingIds.remove(listing.id)
         val task = QueuedTask(listing, watch, attempt = attempt)
-        tasksChannel.trySend(task)
+        synchronized(taskQueueLock) { taskQueue.add(task) }
+        taskSignal.trySend(Unit)
         ensureWorkerStarted()
     }
 
@@ -166,22 +177,45 @@ object AiQueueManager {
         sellerName = f.sellerName
     )
 
+    /** Целевое число параллельных ИИ-агентов (1..10), берём из настроек. */
+    fun currentMaxConcurrent(): Int {
+        val fromEngine = engine?.maxConcurrentRequests() ?: 1
+        return fromEngine.coerceIn(1, 10)
+    }
+
+    /** Перезапускает/доращивает воркеры под текущее число потоков. */
+    fun applyConcurrency() = ensureWorkerStarted()
+
     private fun ensureWorkerStarted() {
         scope.launch {
             activeJobMutex.withLock {
-                if (isWorkerRunning) return@withLock
-                isWorkerRunning = true
-                launchQueueWorker()
+                val target = currentMaxConcurrent()
+                while (activeWorkerCount < target) {
+                    activeWorkerCount++
+                    launchQueueWorker()
+                }
             }
         }
     }
 
     private fun launchQueueWorker() = scope.launch {
-        AppLog.i(TAG, "Воркер очереди ИИ-потока запущен")
+        AppLog.i(TAG, "Воркер очереди ИИ-потока запущен (активных: ${activeWorkerCount}/${currentMaxConcurrent()})")
         try {
-            for (task in tasksChannel) {
+            while (isActive) {
+                // Если число потоков уменьшили — лишний воркер завершается после текущей задачи.
+                if (activeWorkerCount > currentMaxConcurrent()) {
+                    break
+                }
+                val task = synchronized(taskQueueLock) { taskQueue.poll() }
+                if (task == null) {
+                    // Ждём сигнал о новой задаче, но не дольше секунды, чтобы подхватить
+                    // задачи, добавленные во время обработки предыдущей.
+                    withTimeoutOrNull(1000L) { taskSignal.receive() }
+                    continue
+                }
                 processQueuedTask(task)
-                delay(3000L)
+                // Небольшая пауза только для разгрузки БД; темп API задаёт GroqVisionClient.
+                delay(250L)
             }
         } catch (_: CancellationException) {
             AppLog.i(TAG, "Воркер очереди ИИ-потока остановлен")
@@ -189,7 +223,11 @@ object AiQueueManager {
             AppLog.e(TAG, "Ошибка в воркере очереди ИИ-потока", e)
         } finally {
             activeJobMutex.withLock {
-                isWorkerRunning = false
+                activeWorkerCount = (activeWorkerCount - 1).coerceAtLeast(0)
+            }
+            // Гарантируем, что воркеров достаточно, если в очереди есть задачи.
+            if (synchronized(taskQueueLock) { taskQueue.isNotEmpty() }) {
+                ensureWorkerStarted()
             }
         }
     }
@@ -222,12 +260,13 @@ object AiQueueManager {
             return
         }
 
-        val existing = db.findingDao().getFindingByListingId(listing.id)
-        if (existing == null || (existing.aiStatus != AiStatus.QUEUED && existing.aiStatus != null)) {
+        val copies = db.findingDao().getFindingsByListingId(listing.id)
+        if (copies.isEmpty() || copies.none { it.aiStatus == AiStatus.QUEUED || it.aiStatus == null }) {
             enqueuedListingIds.remove(listing.id)
             AiRuntime.dequeue(listing.id)
             return
         }
+        val existing = copies.first()
 
         // Если очередь уже на паузе из-за 402/401 — оставляем лот в очереди в БД и UI без лишних запросов к API
         if (isPausedForBillingOrAuth) {
@@ -258,8 +297,8 @@ object AiQueueManager {
         }
 
         try {
-            val freshExisting = db.findingDao().getFindingByListingId(listing.id)
-            if (freshExisting == null) {
+            val freshCopies = db.findingDao().getFindingsByListingId(listing.id)
+            if (freshCopies.isEmpty()) {
                 enqueuedListingIds.remove(listing.id)
                 return
             }
@@ -267,12 +306,11 @@ object AiQueueManager {
             if (eval.status == AiStatus.QUEUED) {
                 // Ошибка API/сети повторилась — ни в коем случае не пускаем в «Подходящие», оставляем в QUEUED!
                 val errText = eval.errorMessage ?: "Ошибка ИИ"
-                db.findingDao().updateFinding(
-                    freshExisting.copy(
-                        aiStatus = AiStatus.QUEUED,
-                        aiRejectReason = errText
+                freshCopies.forEach { copy ->
+                    db.findingDao().updateFinding(
+                        copy.copy(aiStatus = AiStatus.QUEUED, aiRejectReason = errText)
                     )
-                )
+                }
                 AiRuntime.markQueued(
                     listingId = listing.id,
                     title = listing.title,
@@ -301,17 +339,34 @@ object AiQueueManager {
                 return
             }
 
-            val updated = freshExisting.copy(
-                aiScore = eval.result?.confidence,
-                aiStatus = eval.status,
-                aiProduct = eval.result?.detectedProduct,
-                aiModel = eval.result?.detectedModel,
-                aiPhotoMatch = eval.result?.photoMatchesTitle,
-                aiReasons = eval.result?.reasons?.joinToString("\n• ", prefix = "• "),
-                aiRejectReason = eval.result?.rejectReason,
-                aiDetailsJson = eval.result?.toJsonString()
-            )
-            db.findingDao().updateFinding(updated)
+            if (!eval.shouldSaveFinding) {
+                // Строгий режим отклонил лот — не держим его в лентах и архиве.
+                db.findingDao().deleteFindingByListingId(listing.id)
+                enqueuedListingIds.remove(listing.id)
+                AiRuntime.dequeue(listing.id)
+                AppLog.i(TAG, "Очередь ИИ: лот '${listing.title.take(50)}' отклонён и удалён")
+                return
+            }
+
+            // Обновляем все копии объявления (оно могло быть найдено несколькими радарами).
+            val updatedCopies = freshCopies.map { copy ->
+                val updated = copy.copy(
+                    aiScore = eval.result?.confidence,
+                    aiStatus = eval.status,
+                    aiProduct = eval.result?.detectedProduct,
+                    aiModel = eval.result?.detectedModel,
+                    aiPhotoMatch = eval.result?.photoMatchesTitle,
+                    aiReasons = eval.result?.reasons?.joinToString("\n• ", prefix = "• "),
+                    aiRejectReason = eval.result?.rejectReason,
+                    aiDetailsJson = eval.result?.toJsonString()
+                )
+                db.findingDao().updateFinding(updated)
+                updated
+            }
+            // Для уведомления берём «представителя»: избранное, затем самое свежее.
+            val updated = updatedCopies.maxWithOrNull(
+                compareBy<Finding> { it.isFavorite }.thenBy { it.foundAt }
+            ) ?: freshCopies.first()
 
             val ctx = appContext
             val appSnap = AppPreferences.state.value
@@ -319,13 +374,8 @@ object AiQueueManager {
                 ua.magerko.olxradar.service.MonitorService.isQuietHoursStatic(it)
             } ?: false
             val isSnoozed = watch.snoozedUntil != null && System.currentTimeMillis() < watch.snoozedUntil
-            val shouldNotify = if (eval.status == AiStatus.REJECTED) {
-                false
-            } else if (freshExisting.reason == "price_drop" && !appSnap.notifPriceDrops) {
-                false
-            } else {
-                eval.status == AiStatus.MATCH || eval.status == AiStatus.NEEDS_REVIEW || eval.status == AiStatus.SKIPPED
-            }
+            val shouldNotify = eval.shouldNotify &&
+                !(updated.reason == "price_drop" && !appSnap.notifPriceDrops)
 
             if (shouldNotify && !inQuietHours && !isSnoozed) {
                 notificationHelper?.sendAlertNotificationAsync(updated, scope)

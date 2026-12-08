@@ -19,6 +19,9 @@ abstract class WatchDao {
     @Query("SELECT * FROM watches WHERE id = :id")
     abstract suspend fun getWatchById(id: Long): Watch?
 
+    @Query("SELECT COUNT(*) FROM watches")
+    abstract suspend fun getWatchesCount(): Int
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     abstract suspend fun insertWatch(watch: Watch): Long
 
