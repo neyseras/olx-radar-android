@@ -16,8 +16,8 @@ android {
         applicationId = "ua.magerko.olxradar"
         minSdk = 24
         targetSdk = 34
-        versionCode = 261120081   // внутренний монотонный код версии для Android OS
-        versionName = "2611081"   // схема нумерации версий ГГММ + счетчик (26 11 081)
+        versionCode = 261120082   // внутренний монотонный код версии для Android OS
+        versionName = "2612082"   // схема нумерации версий ГГММ + счетчик (26 12 082)
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
