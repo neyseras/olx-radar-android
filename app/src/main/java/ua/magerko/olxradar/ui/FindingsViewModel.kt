@@ -387,11 +387,13 @@ class FindingsViewModel(
     }
 
     fun deleteFinding(finding: Finding) {
-        viewModelScope.launch {
-            // Удаляем все копии объявления, иначе после удаления карточка «всплывёт» из другого радара.
-            findingDao.deleteFindingByListingId(finding.listingId)
+        // IO-диспетчер: удаление + снятие из ИИ-очереди не должны занимать
+        // главный поток в момент свайпа (иначе фриз кадра на удалении).
+        viewModelScope.launch(Dispatchers.IO) {
             ua.magerko.olxradar.ai.AiRuntime.dequeue(finding.listingId)
             ua.magerko.olxradar.ai.AiQueueManager.cancel(finding.listingId)
+            // Удаляем все копии объявления, иначе после удаления карточка «всплывёт» из другого радара.
+            findingDao.deleteFindingByListingId(finding.listingId)
         }
     }
 

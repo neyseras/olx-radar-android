@@ -7,7 +7,6 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
@@ -15,6 +14,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -29,11 +29,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -104,10 +101,11 @@ fun MainComposeScreen(
     val aiRetryingIds by findingsViewModel.aiRetryingIds.collectAsState()
 
     val watchesUi by watchesViewModel.watchesUi.collectAsState()
-    val radarStatus by watchesViewModel.radarStatus.collectAsState()
+    // radarStatus и AiRuntime.activity НЕ собираем в корне: они меняются на каждый
+    // опрос/ИИ-событие и перекомпозировали всё дерево. Экраны и капсула навигации
+    // читают их провайдерами локально.
     val currentInterval by statusViewModel.currentInterval.collectAsState()
     val appSettings by statusViewModel.appSettings.collectAsState()
-    val aiActivity by ua.magerko.olxradar.ai.AiRuntime.activity.collectAsState()
 
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -158,15 +156,14 @@ fun MainComposeScreen(
     }
 
     val screenKey = if (currentTab == NavigationTab.REJECTED) NavigationTab.FINDINGS else currentTab
-    val visitedTabs = remember { mutableStateListOf(screenKey) }
 
-    LaunchedEffect(screenKey) {
-        if (screenKey !in visitedTabs) visitedTabs.add(screenKey)
-    }
+    // Позиции скролла вкладок живут здесь (saveable), а не в самих экранах:
+    // рендерится только текущая вкладка, поэтому без внешнего стейта
+    // переключение вкладок сбрасывало скролл ленты и списка радаров в ноль.
+    val feedListState = rememberSaveable(saver = LazyListState.Saver) { LazyListState() }
+    val radarsListState = rememberSaveable(saver = LazyListState.Saver) { LazyListState() }
 
     fun selectTab(tab: NavigationTab) {
-        val targetKey = if (tab == NavigationTab.REJECTED) NavigationTab.FINDINGS else tab
-        if (targetKey !in visitedTabs) visitedTabs.add(targetKey)
         currentTab = tab
         when (tab) {
             NavigationTab.FINDINGS -> {
@@ -202,7 +199,7 @@ fun MainComposeScreen(
                     TabletNavigationRail(
                         currentTab = currentTab,
                         unreadCount = unreadCount,
-                        aiIsBusy = aiActivity.isBusy,
+                        aiIsBusyProvider = { ua.magerko.olxradar.ai.AiRuntime.activity.value.isBusy },
                         onSelect = { selectTab(it) }
                     )
                 }
@@ -219,7 +216,7 @@ fun MainComposeScreen(
                             ModernFloatingBottomBar(
                                 currentTab = currentTab,
                                 unreadCount = unreadCount,
-                                aiIsBusy = aiActivity.isBusy,
+                                aiIsBusyProvider = { ua.magerko.olxradar.ai.AiRuntime.activity.value.isBusy },
                                 onSelect = { selectTab(it) }
                             )
                         }
@@ -320,36 +317,18 @@ fun MainComposeScreen(
                             }
                         }
 
-                        val tabAlpha = remember { Animatable(1f) }
-                        LaunchedEffect(screenKey, appSettings.reduceAnimations) {
-                            if (appSettings.reduceAnimations) {
-                                tabAlpha.snapTo(1f)
-                            } else {
-                                tabAlpha.snapTo(0.88f)
-                                tabAlpha.animateTo(1f, tween(durationMillis = 85, easing = FastOutSlowInEasing))
-                            }
-                        }
-
+                        // Только текущая вкладка в дереве композиции: раньше все
+                        // посещённые вкладки оставались живыми (visitedTabs) и их
+                        // LazyColumn'ы с SwipeToDismissBox/AsyncImage продолжали
+                        // перекомпозицию в фоне, вызывая фризы при скролле.
                         Box(
                             modifier = Modifier
                                 .weight(1f)
                                 .fillMaxWidth()
-                                .graphicsLayer { alpha = tabAlpha.value }
                         ) {
-                            visitedTabs.forEach { tab ->
-                                val isSelected = tab == screenKey
-                                key(tab) {
-                                    Box(
-                                        modifier = if (isSelected) {
-                                            Modifier.fillMaxSize()
-                                        } else {
-                                            Modifier
-                                                .fillMaxSize()
-                                                .clearAndSetSemantics {}
-                                                .layout { _, _ -> layout(0, 0) {} }
-                                        }
-                                    ) {
-                                        when (tab) {
+                            key(screenKey) {
+                                Box(modifier = Modifier.fillMaxSize()) {
+                                    when (screenKey) {
                                             NavigationTab.FINDINGS, NavigationTab.REJECTED -> {
                                                 FindingsFeedScreen(
                                                     findings = activeFindings,
@@ -363,9 +342,10 @@ fun MainComposeScreen(
                                                     quickFilter = quickFilter,
                                                     compactMode = appSettings.compactCards,
                                                     showMarketDiff = appSettings.showMarketDiff,
-                                                    reduceAnimations = appSettings.reduceAnimations || !isSelected,
-                                                    isTabVisible = isSelected,
-                                                    radarStatus = radarStatus,
+                                                    reduceAnimations = appSettings.reduceAnimations,
+                                                    isTabVisible = true,
+                                                    listState = feedListState,
+                                                    radarStatusProvider = { watchesViewModel.radarStatus.value },
                                                     onTogglePause = { statusViewModel.toggleMonitoringPause() },
                                                     onSetSortMode = { findingsViewModel.setSortMode(it) },
                                                     onSetSearchQuery = { findingsViewModel.setSearchQuery(it) },
@@ -409,10 +389,11 @@ fun MainComposeScreen(
                                             NavigationTab.RADARS -> {
                                                 RadarsManagementScreen(
                                                     watchesUi = watchesUi,
-                                                    radarStatus = radarStatus,
+                                                    radarStatusProvider = { watchesViewModel.radarStatus.value },
                                                     globalIntervalSec = currentInterval,
-                                                    reduceAnimations = appSettings.reduceAnimations || !isSelected,
-                                                    isTabVisible = isSelected,
+                                                    reduceAnimations = appSettings.reduceAnimations,
+                                                    isTabVisible = true,
+                                                    listState = radarsListState,
                                                     initialSharedOlxUrl = initialSharedOlxUrl,
                                                     onClearSharedOlxUrl = onClearSharedOlxUrl,
                                                     onToggleActive = { watch, active ->
@@ -442,8 +423,8 @@ fun MainComposeScreen(
 
                                             NavigationTab.AI_LIVE -> {
                                                 AiLiveStreamScreen(
-                                                    reduceAnimations = appSettings.reduceAnimations || !isSelected,
-                                                    isTabVisible = isSelected,
+                                                    reduceAnimations = appSettings.reduceAnimations,
+                                                    isTabVisible = true,
                                                     onNavigateToSettings = { selectTab(NavigationTab.SETTINGS) }
                                                 )
                                             }
@@ -452,7 +433,7 @@ fun MainComposeScreen(
                                                 StatusAiSettingsScreen(
                                                     statusViewModel = statusViewModel,
                                                     onBack = null,
-                                                    isTabVisible = isSelected
+                                                    isTabVisible = true
                                                 )
                                             }
                                         }
@@ -462,7 +443,6 @@ fun MainComposeScreen(
                         }
                     }
                 }
-            }
 
             // Deal Inspector Modal (BottomSheet)
             inspectFinding?.let { finding ->
@@ -519,7 +499,7 @@ fun MainComposeScreen(
 private fun ModernFloatingBottomBar(
     currentTab: NavigationTab,
     unreadCount: Int,
-    aiIsBusy: Boolean,
+    aiIsBusyProvider: () -> Boolean,
     onSelect: (NavigationTab) -> Unit
 ) {
     val isGlass = isGlassTheme
@@ -600,7 +580,7 @@ private fun ModernFloatingBottomBar(
                                             fontWeight = FontWeight.Bold
                                         )
                                     }
-                                } else if (tab == NavigationTab.AI_LIVE && aiIsBusy) {
+                                } else if (tab == NavigationTab.AI_LIVE && aiIsBusyProvider()) {
                                     Badge(
                                         containerColor = CyberneticSecondary,
                                         modifier = Modifier
@@ -650,7 +630,7 @@ private fun ModernFloatingBottomBar(
 private fun TabletNavigationRail(
     currentTab: NavigationTab,
     unreadCount: Int,
-    aiIsBusy: Boolean,
+    aiIsBusyProvider: () -> Boolean,
     onSelect: (NavigationTab) -> Unit
 ) {
     NavigationRail(
@@ -674,7 +654,7 @@ private fun TabletNavigationRail(
                                 Badge(containerColor = CyberneticPrimary, contentColor = CyberneticOnPrimary) {
                                     Text(formatCount99Plus(unreadCount))
                                 }
-                            } else if (tab == NavigationTab.AI_LIVE && aiIsBusy) {
+                            } else if (tab == NavigationTab.AI_LIVE && aiIsBusyProvider()) {
                                 Badge(containerColor = CyberneticSecondary) {}
                             }
                         }

@@ -13,7 +13,9 @@ data class WatchFindingsCount(
 @Dao
 interface FindingDao {
 
-    @Query("SELECT watch_id, price, currency FROM findings WHERE price IS NOT NULL AND price > 0 AND ((ai_status != 'rejected' AND ai_status != 'queued') OR ai_status IS NULL)")
+    // Медиана рынка считается по свежим находкам: без LIMIT запрос и пересчёт
+    // медианы росли вместе со всей историей находок и грузили фон при каждом опросе.
+    @Query("SELECT watch_id, price, currency FROM findings WHERE price IS NOT NULL AND price > 0 AND ((ai_status != 'rejected' AND ai_status != 'queued') OR ai_status IS NULL) ORDER BY found_at DESC LIMIT 900")
     fun getAllValidPricesFlow(): Flow<List<WatchPrice>>
 
     @Query("SELECT price FROM findings WHERE watch_id = :watchId AND price IS NOT NULL AND price > 0 AND ((ai_status != 'rejected' AND ai_status != 'queued') OR ai_status IS NULL)")

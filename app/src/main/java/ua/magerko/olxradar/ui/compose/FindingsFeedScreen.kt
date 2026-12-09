@@ -9,8 +9,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -33,6 +35,7 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import coil.size.Precision
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import ua.magerko.olxradar.data.model.Finding
 import ua.magerko.olxradar.data.model.Watch
@@ -73,7 +76,11 @@ fun FindingsFeedScreen(
     showMarketDiff: Boolean = true,
     reduceAnimations: Boolean = false,
     isTabVisible: Boolean = true,
-    radarStatus: ServiceStatus = ServiceStatus(),
+    // Состояние скролла ленты поднимаем в MainComposeScreen (rememberSaveable),
+    // чтобы переключение вкладок не сбрасывало позицию: теперь рендерится
+    // только текущая вкладка, и без внешнего стейта скролл терялся.
+    listState: LazyListState = rememberLazyListState(),
+    radarStatusProvider: () -> ServiceStatus = { ServiceStatus() },
     onTogglePause: (() -> Unit)? = null,
     onSetSortMode: ((FindingsSortMode) -> Unit)? = null,
     onSetSearchQuery: ((String) -> Unit)? = null,
@@ -88,6 +95,9 @@ fun FindingsFeedScreen(
     onClearArchive: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
+    // Статус сервиса подменяем провайдером: корень MainComposeScreen больше
+    // не перекомпозируется на каждый опрос радаров, только этот экран.
+    val radarStatus = radarStatusProvider()
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
     val effectiveTab = currentFeedTab
@@ -696,6 +706,7 @@ fun FindingsFeedScreen(
             }
         } else {
             LazyColumn(
+                state = listState,
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(horizontal = 16.dp),
@@ -766,9 +777,14 @@ fun FindingsFeedScreen(
                                 }
                                 SwipeToDismissBoxValue.EndToStart -> {
                                     val removed = currentFinding
-                                    onDeleteFinding(removed)
-                                    if (onRestoreFinding != null) {
-                                        scope.launch {
+                                    scope.launch {
+                                        // Сначала даём анимации ухода карточки закончиться,
+                                        // потом удаляем из БД: немедленное удаление посреди
+                                        // анимации фризило кадр на пару секунд и карточка
+                                        // оставалась висеть, а не улетала.
+                                        delay(300)
+                                        onDeleteFinding(removed)
+                                        if (onRestoreFinding != null) {
                                             snackbarHostState.currentSnackbarData?.dismiss()
                                             val res = snackbarHostState.showSnackbar(
                                                 message = "Удалено: ${removed.title.take(28)}",
@@ -787,6 +803,9 @@ fun FindingsFeedScreen(
                         }
                     )
 
+                    // БЕЗ Modifier.animateItem(): его placement-анимация конфликтует
+                    // с анимацией ухода SwipeToDismissBox (карточка «зависает» вместо
+                    // того чтобы улететь) и добавляет оверхед при резком скролле.
                     SwipeToDismissBox(
                         state = dismissState,
                         backgroundContent = {
@@ -1021,7 +1040,9 @@ fun FindingCard(
                 .data(finding.photoUrl)
                 .size(720, 440)
                 .precision(Precision.INEXACT)
-                .crossfade(true)
+                // Без crossfade: анимация перехода на каждой картинке при быстром
+                // скролле ленты даёт лишние перерисовки и джанк на слабых GPU.
+                .crossfade(false)
                 .build()
         } else null
     }
@@ -1495,7 +1516,9 @@ fun CompactFindingCard(
                 .data(finding.photoUrl)
                 .size(220, 220)
                 .precision(Precision.INEXACT)
-                .crossfade(true)
+                // Без crossfade: анимация перехода на каждой картинке при быстром
+                // скролле ленты даёт лишние перерисовки и джанк на слабых GPU.
+                .crossfade(false)
                 .build()
         } else null
     }

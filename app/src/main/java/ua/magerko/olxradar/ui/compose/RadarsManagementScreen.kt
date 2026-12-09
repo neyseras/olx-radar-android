@@ -9,7 +9,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -50,10 +52,13 @@ import kotlin.math.roundToInt
 @Composable
 fun RadarsManagementScreen(
     watchesUi: List<WatchItemUi>,
-    radarStatus: ServiceStatus = ServiceStatus(),
+    radarStatusProvider: () -> ServiceStatus = { ServiceStatus() },
     globalIntervalSec: Int = 25,
     reduceAnimations: Boolean = false,
     isTabVisible: Boolean = true,
+    // Внешнее состояние скролла (см. FindingsFeedScreen): позиция списка
+    // переживает переключение вкладок.
+    listState: LazyListState = rememberLazyListState(),
     initialSharedOlxUrl: String? = null,
     onClearSharedOlxUrl: (() -> Unit)? = null,
     onToggleActive: (Watch, Boolean) -> Unit,
@@ -66,6 +71,9 @@ fun RadarsManagementScreen(
     onImportBackup: suspend (String) -> ua.magerko.olxradar.data.backup.PersistentStorageManager.RestoreResult
 ) {
     val context = LocalContext.current
+    // Статус сервиса — провайдером: опросы радаров перекомпозируют только этот
+    // экран (и то в основном пропускаемые карточки), а не всё дерево приложения.
+    val radarStatus = radarStatusProvider()
     val scope = rememberCoroutineScope()
     var filterMode by remember { mutableStateOf("all") }
     var showAddDialog by remember { mutableStateOf(false) }
@@ -386,6 +394,7 @@ fun RadarsManagementScreen(
             } else {
                 AdaptiveRadarList(
                     items = filteredList,
+                    listState = listState,
                     radarStatus = radarStatus,
                     globalIntervalSec = globalIntervalSec,
                     nowMs = nowMs,
@@ -440,6 +449,7 @@ fun RadarsManagementScreen(
 @Composable
 fun AdaptiveRadarList(
     items: List<WatchItemUi>,
+    listState: LazyListState = rememberLazyListState(),
     radarStatus: ServiceStatus = ServiceStatus(),
     globalIntervalSec: Int = 25,
     nowMs: Long = System.currentTimeMillis(),
@@ -454,6 +464,7 @@ fun AdaptiveRadarList(
         contentAlignment = Alignment.TopCenter
     ) {
         LazyColumn(
+            state = listState,
             modifier = Modifier
                 .fillMaxSize()
                 .widthIn(max = 680.dp),

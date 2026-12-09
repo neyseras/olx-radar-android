@@ -425,8 +425,24 @@ class NotificationHelper(private val context: Context) {
                 readTimeout = 3000
                 connect()
             }
-            connection.inputStream.use { input ->
-                BitmapFactory.decodeStream(input)
+            val bytes = connection.inputStream.readBytes()
+            if (bytes.isEmpty()) {
+                null
+            } else {
+                // Даунскейл до 512px по длинной стороне: полноразмерное фото
+                // из уведомления — это мегабайты битмапа и мусор в куче на каждый алерт.
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+                var sample = 1
+                var w = bounds.outWidth
+                var h = bounds.outHeight
+                while (w > 0 && h > 0 && maxOf(w, h) / 2 >= 512) {
+                    w /= 2
+                    h /= 2
+                    sample *= 2
+                }
+                val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
             }
         } catch (_: Exception) {
             null

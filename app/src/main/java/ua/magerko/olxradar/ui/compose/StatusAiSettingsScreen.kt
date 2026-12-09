@@ -85,7 +85,6 @@ fun StatusAiSettingsScreen(
     val coroutineScope = rememberCoroutineScope()
 
     val appSettings by statusViewModel.appSettings.collectAsState()
-    val radarStatus by statusViewModel.radarStatus.collectAsState()
     val webServerState by statusViewModel.webServerState.collectAsState()
     val watches by statusViewModel.watches.collectAsState()
     val currentInterval by statusViewModel.currentInterval.collectAsState()
@@ -261,9 +260,8 @@ fun StatusAiSettingsScreen(
                 item(key = "diagnostics") {
                     DiagnosticsAndMonitoringCard(
                         context = context,
-                        radarStatus = radarStatus,
+                        radarStatusProvider = { statusViewModel.radarStatus.value },
                         watches = watches,
-                        checksCount = radarStatus.checksCount,
                         pssMbProvider = { processPssMb },
                         currentIntervalSec = currentInterval,
                         nowMsProvider = { nowMs },
@@ -794,19 +792,21 @@ private fun AppearanceAndUiCard(
 @Composable
 private fun DiagnosticsAndMonitoringCard(
     context: Context,
-    radarStatus: ServiceStatus,
+    radarStatusProvider: () -> ServiceStatus,
     watches: List<ua.magerko.olxradar.data.model.Watch>,
-    checksCount: Long,
     pssMbProvider: () -> Int,
     currentIntervalSec: Int,
     nowMsProvider: () -> Long,
     onSelectInterval: (Int) -> Unit,
     onTogglePause: () -> Unit
 ) {
-    // Таймер экрана (5с) читаем только здесь, в карточке, а не на уровне экрана:
-    // иначе весь экран настроек перекомпозировался каждые 5 секунд.
+    // Таймер экрана (5с) и статус сервиса читаем только здесь, в карточке, а не
+    // на уровне экрана: иначе весь экран настроек перекомпозировался каждые
+    // 5 секунд и на каждый опрос радаров.
     val pssMb = pssMbProvider()
     val nowMs = nowMsProvider()
+    val radarStatus = radarStatusProvider()
+    val checksCount = radarStatus.checksCount
     val activeRadarCount = watches.count { it.isActive }
     val activeRatio = if (watches.isEmpty()) 0f else activeRadarCount.toFloat() / watches.size
     val lastPollText = CachedFormatters.formatShortAgo(radarStatus.lastCheckedAt, nowMs)
