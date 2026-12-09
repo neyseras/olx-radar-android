@@ -27,7 +27,7 @@ keystore.properties
 
 # Built binaries
 *.apk
-!releases/*.apk
+/releases/
 *.aab
 *.ap_
 *.dex
